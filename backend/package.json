@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node index.js",
-    "build": "npm --prefix ../web-ui run build"
+    "build": "node -e \"const fs=require('fs'),{execSync}=require('child_process');if(fs.existsSync('../web-ui/package.json')){execSync('npm --prefix ../web-ui run build',{stdio:'inherit'});}else{console.log('Using prebuilt public assets');}\""
   },
   "dependencies": {
     "cors": "^2.8.5",
