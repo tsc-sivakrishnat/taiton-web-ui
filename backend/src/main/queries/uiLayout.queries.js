@@ -66,7 +66,7 @@ const uiLayoutQueries = {
        FROM tb_ui_components c
        JOIN tb_ui_page_components pc 
          ON c.id = pc.component_id
-        AND LOWER(pc.org_code) = LOWER(?)
+        AND (LOWER(pc.org_code) = LOWER(?) OR (LOWER(?) IN ('tait', 'taiton', 'org_taiton') AND LOWER(pc.org_code) IN ('tait', 'taiton', 'org_taiton')))
         AND pc.status != 'inactive'
        JOIN tb_ui_component_content cnt 
          ON cnt.page_component_id = pc.id AND cnt.status = 'live'
@@ -74,8 +74,8 @@ const uiLayoutQueries = {
          ON cnt.template_id = t.id
        WHERE c.page_route_id = ? AND c.status = 'active'
          AND LOWER(c.component_key) NOT IN ('solution-application-areas', 'solutions')
-       ORDER BY pc.sort_order ASC, c.id ASC, cnt.id DESC`,
-      [orgCode, Number(pageRouteId)]
+       ORDER BY (LOWER(pc.org_code) = LOWER(?)) DESC, cnt.synced_at DESC, cnt.id DESC, pc.sort_order ASC, c.id ASC`,
+      [orgCode, orgCode, Number(pageRouteId), orgCode]
     );
     return rows;
   },

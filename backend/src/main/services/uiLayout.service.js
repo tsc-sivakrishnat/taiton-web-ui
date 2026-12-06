@@ -74,6 +74,52 @@ class UiLayoutService {
         }
       }
 
+      if ((r.component_key === 'featured-products' || r.component_key === 'featured_products') && parsed && typeof parsed === 'object') {
+        try {
+          const selectedProdIds = Array.isArray(parsed.selectedProductIds)
+            ? parsed.selectedProductIds.map(Number).filter(Boolean)
+            : (Array.isArray(parsed.productIds) ? parsed.productIds.map(Number).filter(Boolean) : []);
+
+          if (selectedProdIds.length > 0) {
+            const placeholders = selectedProdIds.map(() => '?').join(',');
+            const [prodRows] = await pool.query(
+              `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description
+               FROM tb_pdt_products p
+               LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
+               WHERE p.id IN (${placeholders}) AND p.status = 'live'`,
+              selectedProdIds
+            );
+            const pMap = new Map(prodRows.map((p) => [Number(p.id), p]));
+            const hydratedProducts = selectedProdIds
+              .map((pid) => {
+                const found = pMap.get(pid);
+                if (found) {
+                  return {
+                    id: found.id,
+                    pdt_code: found.pdt_code || '',
+                    code: found.pdt_code || '',
+                    product: found.product || `Product #${found.id}`,
+                    title: found.product || `Product #${found.id}`,
+                    desc: found.description || '',
+                    description: found.description || '',
+                    primary_img: found.primary_img || '',
+                    image: found.primary_img || '',
+                    linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : '/products',
+                  };
+                }
+                return Array.isArray(parsed.items) ? parsed.items.find((it) => Number(it.id) === pid) : null;
+              })
+              .filter(Boolean);
+
+            if (hydratedProducts.length > 0) {
+              parsed.items = hydratedProducts;
+            }
+          }
+        } catch (e) {
+          logger.warn('Could not hydrate featured-products:', e.message);
+        }
+      }
+
       if (r.component_key === 'blogs-page-hero' && parsed && typeof parsed === 'object') {
         try {
           if (parsed.featuredBlogId) {
@@ -88,7 +134,10 @@ class UiLayoutService {
       }
 
       if (
-        (r.component_key === 'awards-and-achievements' || r.component_key === 'exhibitions-and-events') &&
+        (r.component_key === 'awards-and-achievements' ||
+          r.component_key === 'exhibitions-and-events' ||
+          r.component_key === 'landmark-projects' ||
+          r.component_key === 'landmark_projects') &&
         parsed &&
         typeof parsed === 'object'
       ) {
@@ -97,9 +146,12 @@ class UiLayoutService {
           title: b.title,
           author: b.authorName,
           written_by: b.authorName,
+          location: b.subCategory || b.category || b.authorName || '',
           category: b.category,
           subCategory: b.subCategory,
-          image: b.eventThumbnail || b.awardCertificateImage || b.mainImage,
+          image: r.component_key.includes('landmark')
+            ? (b.mainImage || b.eventThumbnail || b.awardCertificateImage)
+            : (b.eventThumbnail || b.awardCertificateImage || b.mainImage),
           mainImage: b.mainImage,
           primary_image: b.mainImage,
           awardCertificateImage: b.awardCertificateImage || '',
