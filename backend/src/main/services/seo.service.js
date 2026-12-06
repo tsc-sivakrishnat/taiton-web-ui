@@ -59,6 +59,17 @@ function toAbsoluteUrl(maybePath, origin) {
   if (!maybePath) return '';
   const val = String(maybePath).trim();
   if (!val) return '';
+  if (val.includes('/uploads/')) {
+    const uploadPath = val.substring(val.indexOf('/uploads/'));
+    const cpanelBase = (config.cpanelBaseUrl || '').replace(/\/+$/, '');
+    if (cpanelBase) return `${cpanelBase}${uploadPath}`;
+    return origin ? `${origin.replace(/\/+$/, '')}${uploadPath}` : uploadPath;
+  }
+  if (val.startsWith('uploads/')) {
+    const cpanelBase = (config.cpanelBaseUrl || '').replace(/\/+$/, '');
+    if (cpanelBase) return `${cpanelBase}/${val}`;
+    return origin ? `${origin.replace(/\/+$/, '')}/${val}` : `/${val}`;
+  }
   if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) return val;
   if (!origin) return val.startsWith('/') ? val : `/${val}`;
   const cleanOrigin = origin.replace(/\/+$/, '');

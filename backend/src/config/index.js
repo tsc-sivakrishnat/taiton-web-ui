@@ -31,6 +31,7 @@ const config = {
   isProduction: (process.env.NODE_ENV || 'development') === 'production',
   port: parseInt(process.env.PORT, 10) || 8789,
   orgCode: String(process.env.ORG_CODE ?? '').trim(),
+  cpanelBaseUrl: String(process.env.CPANEL_API_BASE_URL ?? '').trim(),
   cors: {
     origin: process.env.CORS_ORIGIN || '*',
   },
