@@ -14,24 +14,125 @@ function safeJsonParse(val, fallback = null) {
 
 function normalizeFeaturesList(raw) {
   const parsed = safeJsonParse(raw, []);
-  if (Array.isArray(parsed)) return parsed;
-  if (parsed && Array.isArray(parsed.data)) {
-    return parsed.data.map((item) =>
-      typeof item === 'string' ? item : `${item.key || item.label || ''}: ${item.value || ''}`.trim()
-    ).filter(Boolean);
+  if (Array.isArray(parsed)) {
+    return parsed
+      .map((item) => {
+        if (typeof item === 'string') return item.trim();
+        if (item && typeof item === 'object') {
+          const k = String(item.key || item.label || '').trim();
+          const v = String(item.value || '').trim();
+          if (k && v) return `${k}: ${v}`;
+          return k || v || '';
+        }
+        return '';
+      })
+      .filter(Boolean);
+  }
+  if (parsed && typeof parsed === 'object') {
+    if (Array.isArray(parsed.data)) {
+      return parsed.data
+        .map((item) => {
+          if (typeof item === 'string') return item.trim();
+          if (item && typeof item === 'object') {
+            const k = String(item.key || item.label || '').trim();
+            const v = String(item.value || '').trim();
+            if (k && v) return `${k}: ${v}`;
+            return k || v || '';
+          }
+          return '';
+        })
+        .filter(Boolean);
+    }
+    if (parsed.type === 'table' && parsed.data && Array.isArray(parsed.data.rows)) {
+      const headers = Array.isArray(parsed.data.headers) ? parsed.data.headers : [];
+      return parsed.data.rows
+        .map((row) => {
+          if (!Array.isArray(row)) return '';
+          return row
+            .map((cell, idx) => {
+              const val = String(cell ?? '').trim();
+              if (!val) return '';
+              return headers[idx] ? `${String(headers[idx]).trim()}: ${val}` : val;
+            })
+            .filter(Boolean)
+            .join(' | ');
+        })
+        .filter(Boolean);
+    }
   }
   return [];
 }
 
 function normalizeSpecsList(raw) {
   const parsed = safeJsonParse(raw, []);
-  if (Array.isArray(parsed)) return parsed;
-  if (parsed && Array.isArray(parsed.data)) {
-    return parsed.data.map((item) =>
-      typeof item === 'string' ? { label: 'Specification', value: item } : { label: item.key || item.label || 'Specification', value: item.value || '' }
-    );
+  const toRow = (item) => {
+    if (typeof item === 'string') {
+      const s = item.trim();
+      if (!s) return null;
+      const colonIdx = s.indexOf(':');
+      if (colonIdx > 0 && colonIdx < s.length - 1) {
+        return { label: `${s.slice(0, colonIdx).trim()}:`, value: s.slice(colonIdx + 1).trim() };
+      }
+      return { label: 'Specification:', value: s };
+    }
+    if (item && typeof item === 'object') {
+      const k = String(item.key || item.label || '').trim();
+      const v = String(item.value || '').trim();
+      if (!k && !v) return null;
+      if (!v) return null;
+      return { label: k ? `${k.replace(/:$/, '')}:` : 'Specification:', value: v };
+    }
+    return null;
+  };
+
+  if (Array.isArray(parsed)) {
+    return parsed.map(toRow).filter(Boolean);
+  }
+  if (parsed && typeof parsed === 'object') {
+    if (Array.isArray(parsed.data)) {
+      return parsed.data.map(toRow).filter(Boolean);
+    }
+    if (parsed.type === 'table' && parsed.data && Array.isArray(parsed.data.rows)) {
+      const headers = Array.isArray(parsed.data.headers) ? parsed.data.headers : [];
+      return parsed.data.rows
+        .map((row) => {
+          if (!Array.isArray(row)) return null;
+          const label = String(row[0] ?? headers[0] ?? '').trim();
+          const rest = row.slice(1).map((c) => String(c ?? '').trim()).filter(Boolean).join(' / ');
+          if (!label || !rest) return null;
+          return { label: `${label.replace(/:$/, '')}:`, value: rest };
+        })
+        .filter(Boolean);
+    }
   }
   return [];
+}
+
+function normalizeApplicationsList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map((x) => (typeof x === 'string' ? x.trim() : x)).filter(Boolean);
+  }
+  const parsed = safeJsonParse(raw, null);
+  if (Array.isArray(parsed)) {
+    return parsed.map((x) => (typeof x === 'string' ? x.trim() : x)).filter(Boolean);
+  }
+  if (parsed && Array.isArray(parsed.data)) {
+    return parsed.data.map((x) => (typeof x === 'string' ? x.trim() : x)).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function formatPriceString(rawPrice) {
+  if (rawPrice === null || rawPrice === undefined || rawPrice === '') return '';
+  const cleaned = String(rawPrice).replace(/[₹,\s]/g, '').trim();
+  if (!cleaned) return '';
+  const num = Number(cleaned);
+  if (!Number.isNaN(num) && num <= 0) return '';
+  return String(rawPrice).startsWith('₹') ? String(rawPrice) : `₹${rawPrice}`;
 }
 
 function normalizeKitsList(raw) {
@@ -55,29 +156,47 @@ function normalizeKitsList(raw) {
     .filter((k) => k && k.kitName);
 }
 
-function formatProductVariants(dbVariants = [], infoVariants = []) {
+function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}) {
+  const lookupColor = (label) => colorMap[String(label || '').trim().toLowerCase()] || {};
   if (Array.isArray(dbVariants) && dbVariants.length > 0) {
-    return dbVariants.map((v) => ({
-      id: v.id,
-      code: v.code || '',
-      name: v.name || '',
-      colour: v.colour || '',
-      color: v.colour || v.name || '',
-      price: v.price ? `₹${v.price}` : '',
-      sku: v.sku || '',
-      image: v.image || '',
-    }));
+    return dbVariants.map((v) => {
+      const parsedImgs = safeJsonParse(v.imgs, []);
+      const imgs = Array.isArray(parsedImgs)
+        ? parsedImgs.filter((x) => typeof x === 'string' && x.trim())
+        : (typeof v.imgs === 'string' && v.imgs.trim() ? [v.imgs.trim()] : []);
+      const meta = lookupColor(v.colour || v.name);
+      return {
+        id: v.id,
+        code: v.code || '',
+        name: v.name || '',
+        colour: v.colour || '',
+        color: v.colour || v.name || '',
+        price: formatPriceString(v.price),
+        sku: v.sku || '',
+        image: v.image || '',
+        imgs,
+        hexCode: v.hex_code || v.hexCode || meta.hexCode || '',
+        colorImage: meta.colorImage || '',
+      };
+    });
   }
   if (Array.isArray(infoVariants) && infoVariants.length > 0) {
-    return infoVariants.map((v, i) => ({
-      id: i + 1,
-      code: v.sku || '',
-      name: v.name || v.colour || v.color || '',
-      color: v.colour || v.color || v.name || '',
-      price: '',
-      sku: v.sku || '',
-      image: '',
-    }));
+    return infoVariants.map((v, i) => {
+      const meta = lookupColor(v.colour || v.color || v.name);
+      return {
+        id: i + 1,
+        code: v.sku || '',
+        name: v.name || v.colour || v.color || '',
+        colour: v.colour || v.color || '',
+        color: v.colour || v.color || v.name || '',
+        price: formatPriceString(v.price),
+        sku: v.sku || '',
+        image: v.image || '',
+        imgs: Array.isArray(v.imgs) ? v.imgs : [],
+        hexCode: v.hexCode || v.hex_code || meta.hexCode || '',
+        colorImage: meta.colorImage || '',
+      };
+    });
   }
   return [];
 }
@@ -108,6 +227,8 @@ class CatalogService {
                 title: s2.title || s2.name || s2.category || '',
                 description: s2.description || '',
                 image: s2.image || s2.img || '',
+                bannerImage: s2.banner_img || '',
+                banner_img: s2.banner_img || '',
                 catalogId: s2.catalog_id || null,
                 url: `/product-list?catId=${s2.id}`,
               }));
@@ -118,6 +239,8 @@ class CatalogService {
               title: sc.title || sc.name || sc.category || '',
               description: sc.description || '',
               image: sc.image || sc.img || '',
+              bannerImage: sc.banner_img || '',
+              banner_img: sc.banner_img || '',
               catalogId: sc.catalog_id || null,
               url: `/product-list?catId=${sc.id}`,
               items,
@@ -130,6 +253,8 @@ class CatalogService {
           title: cat.title || cat.name || cat.category || '',
           description: cat.description || '',
           image: cat.image || cat.img || '',
+          bannerImage: cat.banner_img || '',
+          banner_img: cat.banner_img || '',
           catalogId: cat.catalog_id || null,
           url: `/product-list?catId=${cat.id}`,
           subcategories,
@@ -157,6 +282,8 @@ class CatalogService {
         title: r.title || r.name || r.category || '',
         type: r.type,
         image: r.image || r.img || '',
+        bannerImage: r.banner_img || '',
+        banner_img: r.banner_img || '',
       }));
       return {
         success: true,
@@ -172,7 +299,10 @@ class CatalogService {
   async getProducts(params = {}) {
     try {
       const rows = await catalogQueries.getProducts(params);
-      const variantRows = await catalogQueries.getVariantsByProductIds(rows.map((p) => p.id));
+      const [variantRows, colorMap] = await Promise.all([
+        catalogQueries.getVariantsByProductIds(rows.map((p) => p.id)),
+        catalogQueries.getCommonsColorMap(params.orgCode),
+      ]);
       const variantsByPdtId = new Map();
       for (const v of variantRows) {
         const pid = Number(v.pdt_id);
@@ -201,11 +331,11 @@ class CatalogService {
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
           image: p.image || '',
-          price: p.price ? (String(p.price).startsWith('₹') ? p.price : `₹${p.price}`) : '',
+          price: formatPriceString(p.price),
           description: p.description || '',
           features,
           specifications: specs,
-          variants: formatProductVariants(dbVariants, infoVariants),
+          variants: formatProductVariants(dbVariants, infoVariants, colorMap),
           url: `/product-detail?code=${encodeURIComponent(p.code || p.id)}`,
         };
       });
@@ -228,7 +358,10 @@ class CatalogService {
         return { success: false, message: `Product not found for: ${codeOrId}`, product: null };
       }
 
-      const dbVariants = await catalogQueries.getProductVariants(p.id);
+      const [dbVariants, colorMap] = await Promise.all([
+        catalogQueries.getProductVariants(p.id),
+        catalogQueries.getCommonsColorMap(orgCode),
+      ]);
       const features = normalizeFeaturesList(p.features);
       const specs = normalizeSpecsList(p.specs);
       const additionalImages = safeJsonParse(p.pdt_imgs, []);
@@ -239,14 +372,21 @@ class CatalogService {
       const uspList = normalizeFeaturesList(addlFeatures || p.addl_features);
 
       const images = [];
-      if (p.image) images.push(p.image);
+      const parsedPrimary = safeJsonParse(p.image, null);
+      if (Array.isArray(parsedPrimary)) {
+        for (const img of parsedPrimary) {
+          if (img && !images.includes(img)) images.push(img);
+        }
+      } else if (p.image) {
+        images.push(p.image);
+      }
       if (Array.isArray(additionalImages)) {
         for (const img of additionalImages) {
           if (img && !images.includes(img)) images.push(img);
         }
       }
 
-      const finalVariants = formatProductVariants(dbVariants, infoVariants);
+      const finalVariants = formatProductVariants(dbVariants, infoVariants, colorMap);
 
       return {
         success: true,
@@ -268,18 +408,16 @@ class CatalogService {
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
           description: p.description || '',
-          price: p.price ? (String(p.price).startsWith('₹') ? p.price : `₹${p.price}`) : '',
+          price: formatPriceString(p.price),
           images,
-          image: images[0] || p.image || '',
+          image: images[0] || '',
           features,
           specifications: specs,
           addlFeatures,
           acces: p.acces || '',
           relatedPdts: p.related_pdts || '',
           usp: uspList,
-          applications: Array.isArray(p.applications)
-            ? p.applications
-            : (safeJsonParse(p.applications, p.applications ? [p.applications] : (p.description ? [p.description] : []))),
+          applications: normalizeApplicationsList(p.applications),
           variants: finalVariants,
         },
       };
@@ -349,8 +487,8 @@ class CatalogService {
       for (const sp of rows) {
         const hotspots = await catalogQueries.getSpaceHotspots(sp.id);
         const pts = hotspots.map((h) => {
-          const specs = safeJsonParse(h.product_specs, []);
-          const features = safeJsonParse(h.product_features, []);
+          const specs = normalizeSpecsList(h.product_specs);
+          const features = normalizeFeaturesList(h.product_features);
           const variants = safeJsonParse(h.product_variants, []);
           const hasProductInfo = Boolean(h.product_name || h.c || h.label);
           return {
@@ -368,8 +506,8 @@ class CatalogService {
               description: h.product_desc || '',
               price: h.product_price ? `₹${h.product_price}` : '',
               features: Array.isArray(features) ? features : [],
-              s: Array.isArray(specs) ? specs : [],
-              specifications: Array.isArray(specs) ? specs : [],
+              s: specs,
+              specifications: specs,
               variants: Array.isArray(variants) ? variants : [],
             } : null,
           };
@@ -570,6 +708,7 @@ class CatalogService {
       category,
       subCategory,
       sub_category: subCategory,
+      location: parsed.location || parsed.project_location || b.location || '',
       title: b.title || '',
       urlSlug: parsed.url_slug || fallbackSlug,
       url_slug: parsed.url_slug || fallbackSlug,

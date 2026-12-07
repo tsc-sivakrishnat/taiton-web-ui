@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const catalogService = require('../services/catalog.service');
 const config = require('../../config');
 const logger = require('../../utils/logger');
@@ -202,6 +204,53 @@ class CatalogController {
     } catch (error) {
       logger.error('CatalogController.getBlogDetail error:', error.message);
       return res.status(500).json({ success: false, message: 'Failed to retrieve blog detail' });
+    }
+  }
+
+  // GET /api/download?url=...&filename=...
+  async downloadFile(req, res) {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      const rawName = String(req.query.filename || 'catalogue.pdf').trim();
+      if (!rawUrl) {
+        return res.status(400).json({ success: false, message: 'Missing download url' });
+      }
+      const safeName = rawName.replace(/[^a-zA-Z0-9._\-\s]/g, '').trim() || 'catalogue.pdf';
+
+      // 1. Attempt local disk resolution inside shared or local uploads dirs
+      const uploadsIdx = rawUrl.indexOf('/uploads/');
+      const relUploadPath = uploadsIdx !== -1
+        ? decodeURIComponent(rawUrl.slice(uploadsIdx + '/uploads/'.length)).replace(/^\/+/, '')
+        : (rawUrl.startsWith('uploads/') ? decodeURIComponent(rawUrl.slice('uploads/'.length)).replace(/^\/+/, '') : '');
+
+      if (relUploadPath) {
+        const candidateDirs = [config.uploads?.sharedDir, config.uploads?.localDir].filter(Boolean);
+        for (const baseDir of candidateDirs) {
+          const baseResolved = path.resolve(baseDir);
+          const candidatePath = path.resolve(baseResolved, relUploadPath);
+          if (candidatePath.startsWith(baseResolved + path.sep) && fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+            return res.download(candidatePath, safeName);
+          }
+        }
+      }
+
+      // 2. Proxy remote HTTP/HTTPS file with Content-Disposition: attachment
+      if (!/^https?:\/\//i.test(rawUrl)) {
+        return res.status(404).json({ success: false, message: 'File not found' });
+      }
+      const upstream = await fetch(rawUrl);
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({ success: false, message: 'Upstream file fetch failed' });
+      }
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const buffer = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.setHeader('Content-Length', buffer.length);
+      return res.send(buffer);
+    } catch (error) {
+      logger.error('CatalogController.downloadFile error:', error.message);
+      return res.status(500).json({ success: false, message: 'Failed to download file' });
     }
   }
 }

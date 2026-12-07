@@ -6,6 +6,11 @@ const catalogRoutes = require('./catalog.routes');
 const customerRoutes = require('./customer.routes');
 const contactController = require('../controllers/contact.controller');
 const seoController = require('../controllers/seo.controller');
+const catalogController = require('../controllers/catalog.controller');
+
+// Attachment download proxy (ensures cross-origin PDFs download directly without opening a tab)
+router.get('/download', (req, res) => catalogController.downloadFile(req, res));
+router.get('/public/download', (req, res) => catalogController.downloadFile(req, res));
 
 // Public SEO metadata lookup
 router.get('/seo', (req, res) => seoController.getSeoByRoute(req, res));

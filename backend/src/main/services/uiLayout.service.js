@@ -83,17 +83,41 @@ class UiLayoutService {
           if (selectedProdIds.length > 0) {
             const placeholders = selectedProdIds.map(() => '?').join(',');
             const [prodRows] = await pool.query(
-              `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description
+              `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
+                      (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
                FROM tb_pdt_products p
                LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
                WHERE p.id IN (${placeholders}) AND p.status = 'live'`,
               selectedProdIds
             );
+            const extractFirstImg = (primaryImg, pdtImgs, variantImg) => {
+              if (primaryImg && typeof primaryImg === 'string' && primaryImg.trim()) {
+                const s = primaryImg.trim();
+                if (s.startsWith('[')) {
+                  try {
+                    const arr = JSON.parse(s);
+                    if (Array.isArray(arr) && arr[0]) return String(arr[0]);
+                  } catch { /* ignore */ }
+                }
+                return s;
+              }
+              if (pdtImgs) {
+                try {
+                  const arr = typeof pdtImgs === 'string' ? JSON.parse(pdtImgs) : pdtImgs;
+                  if (Array.isArray(arr) && arr[0]) return String(arr[0]);
+                } catch { /* ignore */ }
+              }
+              if (variantImg && typeof variantImg === 'string' && variantImg.trim()) {
+                return variantImg.trim();
+              }
+              return '';
+            };
             const pMap = new Map(prodRows.map((p) => [Number(p.id), p]));
             const hydratedProducts = selectedProdIds
               .map((pid) => {
                 const found = pMap.get(pid);
                 if (found) {
+                  const imgVal = extractFirstImg(found.primary_img, found.pdt_imgs, found.variant_img);
                   return {
                     id: found.id,
                     pdt_code: found.pdt_code || '',
@@ -102,8 +126,8 @@ class UiLayoutService {
                     title: found.product || `Product #${found.id}`,
                     desc: found.description || '',
                     description: found.description || '',
-                    primary_img: found.primary_img || '',
-                    image: found.primary_img || '',
+                    primary_img: imgVal,
+                    image: imgVal,
                     linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : '/products',
                   };
                 }
@@ -128,6 +152,21 @@ class UiLayoutService {
               parsed.featuredBlog = detailRes.blog;
             }
           }
+          const trendingIds = Array.isArray(parsed.trendingBlogIds)
+            ? parsed.trendingBlogIds.map(Number).filter(Boolean)
+            : (Array.isArray(parsed.trendingItems) ? parsed.trendingItems.map((it) => Number(it.id)).filter(Boolean) : []);
+          if (trendingIds.length > 0) {
+            const hydratedTrending = [];
+            for (const tid of trendingIds) {
+              const tRes = await catalogService.getBlogDetail(tid, cleanOrg);
+              if (tRes?.blog) {
+                hydratedTrending.push(tRes.blog);
+              }
+            }
+            if (hydratedTrending.length > 0) {
+              parsed.trendingItems = hydratedTrending;
+            }
+          }
         } catch (e) {
           logger.warn('Could not hydrate blogs-page-hero:', e.message);
         }
@@ -146,7 +185,7 @@ class UiLayoutService {
           title: b.title,
           author: b.authorName,
           written_by: b.authorName,
-          location: b.subCategory || b.category || b.authorName || '',
+          location: b.location || '',
           category: b.category,
           subCategory: b.subCategory,
           image: r.component_key.includes('landmark')
