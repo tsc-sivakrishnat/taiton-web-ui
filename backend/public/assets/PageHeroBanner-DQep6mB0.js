@@ -1,0 +1,1 @@
+import{m as e}from"./catalogApi-B86Avzzk.js";import{d as t,t as n}from"./vendor-CcYAs2ss.js";t();var r=n();function i({imageUrl:t=`/images/about_hero_banner.webp`,alt:n=`TAITON Architectural Hardware`}){return(0,r.jsx)(`div`,{className:`page-hero-banner-wrap w-100 overflow-hidden`,children:(0,r.jsx)(`img`,{src:e(t),alt:n,className:`w-100 page-hero-banner-img`})})}export{i as t};

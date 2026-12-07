@@ -114,10 +114,11 @@ const catalogQueries = {
       targetCategoryIds = Array.from(descendantIds);
     }
 
+    await this.ensureProductColorColumns();
     let sql = `
       SELECT 
         p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.product AS name, 
-        p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.colours AS product_colours, p.status,
+        p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.default_colour_id, p.colours AS product_colours, p.colour_ids, p.status,
         c.category AS direct_category_name,
         c.type AS direct_category_type,
         parent_cat.category AS parent_category_name,
@@ -172,14 +173,36 @@ const catalogQueries = {
   /**
    * Get single product by code or ID
    */
+  async ensureProductColorColumns() {
+    if (this._productColorColsChecked) return;
+    const cols = [
+      ['colour_ids', 'TEXT NULL'],
+      ['default_colour_id', 'BIGINT UNSIGNED NULL'],
+    ];
+    let allOk = true;
+    try {
+      const [rows] = await pool.query('SHOW COLUMNS FROM `tb_pdt_products`');
+      const existing = new Set((rows || []).map((r) => String(r.Field || '').toLowerCase()));
+      for (const [col, def] of cols) {
+        if (!existing.has(col.toLowerCase())) {
+          await pool.query(`ALTER TABLE \`tb_pdt_products\` ADD COLUMN \`${col}\` ${def}`);
+        }
+      }
+    } catch (_) {
+      allOk = false;
+    }
+    if (allOk) this._productColorColsChecked = true;
+  },
+
   async getProductByCodeOrId(codeOrId, orgCode = config.orgCode) {
+    await this.ensureProductColorColumns();
     const isNum = !isNaN(Number(codeOrId));
     const numId = isNum ? Number(codeOrId) : -1;
     const orgP = orgClause('p.org_code', orgCode);
     const [rows] = await pool.query(
       `SELECT 
         p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.product AS name, 
-        p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.colours AS product_colours, p.status,
+        p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.default_colour_id, p.colours AS product_colours, p.colour_ids, p.status,
         c.category AS direct_category_name,
         c.type AS direct_category_type,
         c.parent_id AS direct_parent_id,
@@ -267,26 +290,51 @@ const catalogQueries = {
     try {
       const org = orgClause('org_code', orgCode);
       const [rows] = await pool.query(
-        `SELECT LOWER(TRIM(name)) AS color_key, hex_code, image_url FROM tb_pdt_commons_colors WHERE ${org.clause}`,
+        `SELECT id, LOWER(TRIM(name)) AS color_key, name, hex_code, image_url FROM tb_pdt_commons_colors WHERE ${org.clause}`,
         org.params
       );
-      const map = {};
+      const map = { byId: {} };
       for (const r of rows) {
-        if (r.color_key) map[r.color_key] = { hexCode: r.hex_code || '', colorImage: r.image_url || '' };
+        const meta = { id: Number(r.id), name: r.name || '', hexCode: r.hex_code || '', colorImage: r.image_url || '' };
+        if (r.color_key) map[r.color_key] = meta;
+        if (r.id) map.byId[Number(r.id)] = meta;
       }
       return map;
     } catch {
-      return {};
+      return { byId: {} };
     }
   },
 
   /**
    * Get catalogs
    */
+  async ensureCatalogColumns() {
+    if (this._catalogMetaColsChecked) return;
+    const cols = [
+      ['edition', 'VARCHAR(120) NULL'],
+      ['page_count', 'VARCHAR(120) NULL'],
+      ['updated_badge', 'VARCHAR(120) NULL'],
+    ];
+    let allOk = true;
+    try {
+      const [rows] = await pool.query('SHOW COLUMNS FROM `tb_web_catalogs`');
+      const existing = new Set((rows || []).map((r) => String(r.Field || '').toLowerCase()));
+      for (const [col, def] of cols) {
+        if (!existing.has(col.toLowerCase())) {
+          await pool.query(`ALTER TABLE \`tb_web_catalogs\` ADD COLUMN \`${col}\` ${def}`);
+        }
+      }
+    } catch (_) {
+      allOk = false;
+    }
+    if (allOk) this._catalogMetaColsChecked = true;
+  },
+
   async getCatalogs(category = null, orgCode = config.orgCode) {
+    await this.ensureCatalogColumns();
     const org = orgClause('org_code', orgCode);
     let sql = `
-      SELECT id, org_code, name AS title, category,
+      SELECT id, org_code, name AS title, category, edition, page_count, updated_badge,
              file_url AS downloadUrl, file_url, file_url_priced, file_url_priced AS downloadUrlPriced,
              thumbnail_img AS image, publish_year, product_page_thumbnail,
              page_name, image_1, image_2, page_groups, status, synced_at

@@ -1,8 +1,15 @@
 const uiLayoutQueries = require('../queries/uiLayout.queries');
+const catalogQueries = require('../queries/catalog.queries');
 const catalogService = require('./catalog.service');
 const { pool } = require('../../resources/connection');
 const config = require('../../config');
 const logger = require('../../utils/logger');
+
+function extractYouTubeThumbUrl(rawUrl) {
+  if (!rawUrl) return '';
+  const match = String(rawUrl).trim().match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/i);
+  return match && match[1] ? `https://img.youtube.com/vi/${match[1]}/hqdefault.jpg` : '';
+}
 
 class UiLayoutService {
   /**
@@ -39,21 +46,24 @@ class UiLayoutService {
                WHERE id IN (${placeholders}) AND status != 'deleted'`,
               ids
             );
-            const map = new Map(vidRows.map((v) => [Number(v.id), {
-              id: v.id,
-              title: v.title,
-              subtitle: v.subtitle || v.description || '',
-              description: v.description || '',
-              category: v.category || 'products',
-              sub_category: v.sub_category || '',
-              tag: String(v.category || 'FEATURED').toUpperCase(),
-              year: v.year || String(new Date().getFullYear()),
-              duration: v.duration || '',
-              thumbnail: v.thumbnail_img || '',
-              thumbnail_img: v.thumbnail_img || '',
-              videoUrl: v.video_url || '',
-              video_url: v.video_url || '',
-            }]));
+            const map = new Map(vidRows.map((v) => {
+              const resolvedThumb = v.thumbnail_img || extractYouTubeThumbUrl(v.video_url) || '';
+              return [Number(v.id), {
+                id: v.id,
+                title: v.title,
+                subtitle: v.subtitle || v.description || '',
+                description: v.description || '',
+                category: v.category || 'products',
+                sub_category: v.sub_category || '',
+                tag: String(v.category || 'FEATURED').toUpperCase(),
+                year: v.year || String(new Date().getFullYear()),
+                duration: v.duration || '',
+                thumbnail: resolvedThumb,
+                thumbnail_img: resolvedThumb,
+                videoUrl: v.video_url || '',
+                video_url: v.video_url || '',
+              }];
+            }));
 
             if (parsed.mainVideoId && map.has(Number(parsed.mainVideoId))) {
               const mv = map.get(Number(parsed.mainVideoId));
@@ -74,7 +84,14 @@ class UiLayoutService {
         }
       }
 
-      if ((r.component_key === 'featured-products' || r.component_key === 'featured_products') && parsed && typeof parsed === 'object') {
+      if (
+        (r.component_key === 'featured-products' ||
+          r.component_key === 'featured_products' ||
+          r.component_key === 'new-arrivals' ||
+          r.component_key === 'new_arrivals') &&
+        parsed &&
+        typeof parsed === 'object'
+      ) {
         try {
           const selectedProdIds = Array.isArray(parsed.selectedProductIds)
             ? parsed.selectedProductIds.map(Number).filter(Boolean)
@@ -82,14 +99,34 @@ class UiLayoutService {
 
           if (selectedProdIds.length > 0) {
             const placeholders = selectedProdIds.map(() => '?').join(',');
-            const [prodRows] = await pool.query(
-              `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
-                      (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
-               FROM tb_pdt_products p
-               LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
-               WHERE p.id IN (${placeholders}) AND p.status = 'live'`,
-              selectedProdIds
-            );
+            const [[prodRows], variantRows, colorMap] = await Promise.all([
+              pool.query(
+                `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
+                        (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
+                 FROM tb_pdt_products p
+                 LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
+                 WHERE p.id IN (${placeholders}) AND LOWER(p.status) IN ('live', 'active', 'ready_to_live', 'approved')`,
+                selectedProdIds
+              ),
+              catalogQueries.getVariantsByProductIds(selectedProdIds),
+              catalogQueries.getCommonsColorMap(cleanOrg),
+            ]);
+            const variantsByPdtId = new Map();
+            for (const v of variantRows || []) {
+              const pid = Number(v.pdt_id);
+              const meta = colorMap[String(v.colour || v.name || '').trim().toLowerCase()] || {};
+              if (!variantsByPdtId.has(pid)) variantsByPdtId.set(pid, []);
+              variantsByPdtId.get(pid).push({
+                id: v.id,
+                code: v.code || '',
+                name: v.name || '',
+                colour: v.colour || '',
+                color: v.colour || v.name || '',
+                hexCode: v.hex_code || v.hexCode || meta.hexCode || '',
+                colorImage: meta.colorImage || '',
+                image: v.image || '',
+              });
+            }
             const extractFirstImg = (primaryImg, pdtImgs, variantImg) => {
               if (primaryImg && typeof primaryImg === 'string' && primaryImg.trim()) {
                 const s = primaryImg.trim();
@@ -128,6 +165,7 @@ class UiLayoutService {
                     description: found.description || '',
                     primary_img: imgVal,
                     image: imgVal,
+                    variants: variantsByPdtId.get(Number(found.id)) || [],
                     linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : '/products',
                   };
                 }
@@ -140,7 +178,7 @@ class UiLayoutService {
             }
           }
         } catch (e) {
-          logger.warn('Could not hydrate featured-products:', e.message);
+          logger.warn('Could not hydrate featured-products / new-arrivals:', e.message);
         }
       }
 

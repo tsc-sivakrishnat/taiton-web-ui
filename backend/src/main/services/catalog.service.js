@@ -156,6 +156,104 @@ function normalizeKitsList(raw) {
     .filter((k) => k && k.kitName);
 }
 
+function normalizeSpecsDetailed(raw) {
+  const parsed = safeJsonParse(raw, []);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const rawType = String(parsed.type || '').toLowerCase();
+    if (rawType === 'points' && Array.isArray(parsed.data)) {
+      const points = parsed.data
+        .map((item) => (typeof item === 'string' ? item.trim() : String(item?.value || item?.label || item?.key || '').trim()))
+        .filter(Boolean);
+      return {
+        specType: 'points',
+        specs: points,
+        specsData: points,
+      };
+    }
+    if (rawType === 'table' && parsed.data && Array.isArray(parsed.data.rows)) {
+      return {
+        specType: 'table',
+        specs: normalizeSpecsList(parsed),
+        specsData: parsed.data,
+        specHeaderPos: parsed.headerPos || 'top',
+      };
+    }
+    if (Array.isArray(parsed.data)) {
+      const kv = normalizeSpecsList(parsed);
+      return {
+        specType: 'key_values',
+        specs: kv,
+        specsData: kv,
+      };
+    }
+  }
+  const kv = normalizeSpecsList(parsed);
+  return {
+    specType: 'key_values',
+    specs: kv,
+    specsData: kv,
+  };
+}
+
+function resolveProductColorsFromCommons(p, colorMap = {}) {
+  const byId = colorMap.byId || {};
+  const rawIds = safeJsonParse(p.colour_ids, []);
+  const colourIds = Array.isArray(rawIds) ? rawIds.map(Number).filter((n) => !isNaN(n) && n > 0) : [];
+  const rawNames = safeJsonParse(p.colours || p.product_colours, []);
+  const fallbackNames = Array.isArray(rawNames) ? rawNames.map((n) => String(n || '').trim()).filter(Boolean) : [];
+
+  const colorSwatches = [];
+  const resolvedNames = [];
+  const seen = new Set();
+
+  if (colourIds.length > 0) {
+    for (const cid of colourIds) {
+      const meta = byId[cid];
+      if (meta && meta.name && !seen.has(meta.name.toLowerCase())) {
+        seen.add(meta.name.toLowerCase());
+        resolvedNames.push(meta.name);
+        colorSwatches.push({
+          id: meta.id,
+          name: meta.name,
+          hexCode: meta.hexCode || '',
+          imageUrl: meta.colorImage || '',
+        });
+      }
+    }
+  }
+
+  for (const cname of fallbackNames) {
+    const meta = colorMap[cname.toLowerCase()] || {};
+    const finalName = meta.name || cname;
+    if (!seen.has(finalName.toLowerCase())) {
+      seen.add(finalName.toLowerCase());
+      resolvedNames.push(finalName);
+      colorSwatches.push({
+        id: meta.id || null,
+        name: finalName,
+        hexCode: meta.hexCode || '',
+        imageUrl: meta.colorImage || '',
+      });
+    }
+  }
+
+  let defaultColour = p.default_colour || p.product_default_colour || '';
+  const defId = p.default_colour_id ? Number(p.default_colour_id) : null;
+  if (defId && byId[defId]?.name) {
+    defaultColour = byId[defId].name;
+  } else if (defaultColour && colorMap[String(defaultColour).trim().toLowerCase()]?.name) {
+    defaultColour = colorMap[String(defaultColour).trim().toLowerCase()].name;
+  }
+
+  return {
+    colourIds,
+    colours: resolvedNames,
+    defaultColourId: defId,
+    defaultColour,
+    colorSwatches,
+  };
+}
+
 function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}) {
   const lookupColor = (label) => colorMap[String(label || '').trim().toLowerCase()] || {};
   if (Array.isArray(dbVariants) && dbVariants.length > 0) {
@@ -210,17 +308,18 @@ class CatalogService {
         return { success: true, count: 0, categories: [] };
       }
 
-      let mainCats = allRows.filter((c) => c.type === 'cat' || Number(c.parent_id) === 0);
+      const normType = (t) => String(t || '').trim().toLowerCase();
+      let mainCats = allRows.filter((c) => normType(c.type) === 'cat' || normType(c.type) === 'category' || Number(c.parent_id) === 0);
       if (mainCats.length === 0) {
         mainCats = allRows.filter((c) => Number(c.parent_id) === 0);
       }
 
       const formatted = mainCats.map((cat) => {
         const subcategories = allRows
-          .filter((sc) => sc.type === 'sc' && Number(sc.parent_id) === Number(cat.id))
+          .filter((sc) => (normType(sc.type) === 'sc' || normType(sc.type) === 'sub category' || normType(sc.type) === 'subcategory') && Number(sc.parent_id) === Number(cat.id))
           .map((sc) => {
             const items = allRows
-              .filter((s2) => s2.type === 's2c' && Number(s2.parent_id) === Number(sc.id))
+              .filter((s2) => (normType(s2.type) === 's2c' || normType(s2.type) === 'sub sub category' || normType(s2.type) === 'subsubcategory') && Number(s2.parent_id) === Number(sc.id))
               .map((s2) => ({
                 id: s2.id,
                 name: s2.name || s2.title || s2.category || '',
@@ -315,7 +414,7 @@ class CatalogService {
         const specs = normalizeSpecsList(p.specs);
         const infoVariants = safeJsonParse(p.info_variants, []);
         const kits = normalizeKitsList(p.kits);
-        const colours = safeJsonParse(p.colours || p.product_colours, []);
+        const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
         const dbVariants = variantsByPdtId.get(Number(p.id)) || [];
         return {
           id: p.id,
@@ -323,8 +422,11 @@ class CatalogService {
           name: p.name || '',
           fullname: p.name || '',
           brand: p.brand || p.product_brand || '',
-          defaultColour: p.default_colour || p.product_default_colour || '',
-          colours: Array.isArray(colours) ? colours : [],
+          defaultColour: resolvedColor.defaultColour,
+          defaultColourId: resolvedColor.defaultColourId,
+          colours: resolvedColor.colours,
+          colourIds: resolvedColor.colourIds,
+          colorSwatches: resolvedColor.colorSwatches,
           kits,
           categoryId: p.category_id,
           category: p.category_name || '',
@@ -363,11 +465,12 @@ class CatalogService {
         catalogQueries.getCommonsColorMap(orgCode),
       ]);
       const features = normalizeFeaturesList(p.features);
-      const specs = normalizeSpecsList(p.specs);
+      const specsDetailed = normalizeSpecsDetailed(p.specs);
+      const specs = specsDetailed.specs;
       const additionalImages = safeJsonParse(p.pdt_imgs, []);
       const infoVariants = safeJsonParse(p.info_variants, []);
       const kits = normalizeKitsList(p.kits);
-      const colours = safeJsonParse(p.colours || p.product_colours, []);
+      const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
       const addlFeatures = safeJsonParse(p.addl_features, null);
       const uspList = normalizeFeaturesList(addlFeatures || p.addl_features);
 
@@ -396,8 +499,11 @@ class CatalogService {
           name: p.name || '',
           fullname: p.name || '',
           brand: p.brand || p.product_brand || '',
-          defaultColour: p.default_colour || p.product_default_colour || '',
-          colours: Array.isArray(colours) ? colours : [],
+          defaultColour: resolvedColor.defaultColour,
+          defaultColourId: resolvedColor.defaultColourId,
+          colours: resolvedColor.colours,
+          colourIds: resolvedColor.colourIds,
+          colorSwatches: resolvedColor.colorSwatches,
           kits,
           categoryId: p.category_id,
           rootCategoryId: p.root_category_id || p.category_id,
@@ -413,6 +519,9 @@ class CatalogService {
           image: images[0] || '',
           features,
           specifications: specs,
+          specType: specsDetailed.specType,
+          specsData: specsDetailed.specsData,
+          specHeaderPos: specsDetailed.specHeaderPos || 'top',
           addlFeatures,
           acces: p.acces || '',
           relatedPdts: p.related_pdts || '',
@@ -447,8 +556,18 @@ class CatalogService {
         success: true,
         count: rows.length,
         catalogs: rows.map((r) => {
-          const pageGroups = parsePageGroups(r.page_groups);
-          const totalSpreadPages = pageGroups.length > 0 ? pageGroups.length * 2 : (r.image_1 || r.image_2 ? 2 : 0);
+          const parsedGroups = parsePageGroups(r.page_groups).filter(
+            (g) => g && (g.image1 || g.image_1 || g.image2 || g.image_2)
+          );
+          const totalSpreadPages = parsedGroups.length > 0
+            ? parsedGroups.length * 2
+            : (r.image_1 || r.image_2 ? 2 : 0);
+          const pageLabel = (r.page_count && String(r.page_count).trim())
+            ? String(r.page_count).trim()
+            : (totalSpreadPages > 0 ? `${totalSpreadPages} Pages` : '');
+          const editionLabel = (r.edition && String(r.edition).trim())
+            ? String(r.edition).trim()
+            : (r.publish_year ? String(r.publish_year) : '');
           return {
             id: r.id,
             title: r.title || '',
@@ -461,13 +580,15 @@ class CatalogService {
             downloadUrlPriced: r.downloadUrlPriced || r.file_url_priced || '',
             file_url_priced: r.file_url_priced || r.downloadUrlPriced || '',
             publish_year: r.publish_year || '',
-            edition: r.publish_year ? String(r.publish_year) : '',
+            edition: editionLabel,
+            updated_badge: r.updated_badge || '',
             product_page_thumbnail: r.product_page_thumbnail || '',
             page_name: r.page_name || '',
             image_1: r.image_1 || '',
             image_2: r.image_2 || '',
-            page_groups: pageGroups,
-            pages: totalSpreadPages > 0 ? `${totalSpreadPages} Pages` : '',
+            page_groups: parsedGroups,
+            page_count: pageLabel,
+            pages: pageLabel,
             pageCount: totalSpreadPages,
             synced_at: r.synced_at || null,
           };
@@ -558,26 +679,34 @@ class CatalogService {
   }
 
   async getVideos(orgCode = config.orgCode) {
+    const extractYtThumb = (url) => {
+      if (!url) return '';
+      const m = String(url).trim().match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/|youtube\.com\/live\/)([A-Za-z0-9_-]{6,})/i);
+      return m && m[1] ? `https://img.youtube.com/vi/${m[1]}/hqdefault.jpg` : '';
+    };
     try {
       const rows = await catalogQueries.getVideos(orgCode);
-      const videos = (rows || []).map((v) => ({
-        id: v.id,
-        title: v.title || '',
-        subtitle: v.subtitle || '',
-        category: v.category || 'products',
-        subCategory: v.sub_category || '',
-        sub_category: v.sub_category || '',
-        year: v.year || '',
-        duration: v.duration || '',
-        description: v.description || '',
-        thumbnail: v.thumbnail_img || '',
-        thumbnail_img: v.thumbnail_img || '',
-        videoUrl: v.video_url || '',
-        video_url: v.video_url || '',
-        featuredType: v.featured_type || 'none',
-        featured_type: v.featured_type || 'none',
-        tag: v.featured_tag || String(v.category || 'VIDEOS').toUpperCase(),
-      }));
+      const videos = (rows || []).map((v) => {
+        const resolvedThumb = v.thumbnail_img || extractYtThumb(v.video_url) || '';
+        return {
+          id: v.id,
+          title: v.title || '',
+          subtitle: v.subtitle || '',
+          category: v.category || 'products',
+          subCategory: v.sub_category || '',
+          sub_category: v.sub_category || '',
+          year: v.year || '',
+          duration: v.duration || '',
+          description: v.description || '',
+          thumbnail: resolvedThumb,
+          thumbnail_img: resolvedThumb,
+          videoUrl: v.video_url || '',
+          video_url: v.video_url || '',
+          featuredType: v.featured_type || 'none',
+          featured_type: v.featured_type || 'none',
+          tag: v.featured_tag || String(v.category || 'VIDEOS').toUpperCase(),
+        };
+      });
       return { success: true, count: videos.length, videos };
     } catch (e) {
       logger.error('CatalogService.getVideos error:', e.message);

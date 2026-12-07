@@ -31,6 +31,16 @@ const uiLayoutQueries = {
       } catch {}
       return 39;
     }
+    if (slugOrId === 'new-arrivals' || slugOrId === 'new_arrivals') {
+      try {
+        const [naRows] = await pool.query(
+          `SELECT DISTINCT c.page_route_id FROM tb_ui_components c WHERE c.component_key IN ('new-arrivals', 'new_arrivals') AND c.status = 'active' LIMIT 1`
+        );
+        if (naRows.length > 0 && naRows[0].page_route_id) {
+          return Number(naRows[0].page_route_id);
+        }
+      } catch {}
+    }
     if (!isNaN(Number(slugOrId))) {
       return Number(slugOrId);
     }
@@ -74,7 +84,7 @@ const uiLayoutQueries = {
          ON cnt.template_id = t.id
        WHERE c.page_route_id = ? AND c.status = 'active'
          AND LOWER(c.component_key) NOT IN ('solution-application-areas', 'solutions')
-       ORDER BY (LOWER(pc.org_code) = LOWER(?)) DESC, cnt.synced_at DESC, cnt.id DESC, pc.sort_order ASC, c.id ASC`,
+       ORDER BY cnt.synced_at DESC, cnt.id DESC, (LOWER(pc.org_code) = LOWER(?)) DESC, pc.sort_order ASC, c.id ASC`,
       [orgCode, orgCode, Number(pageRouteId), orgCode]
     );
     return rows;
