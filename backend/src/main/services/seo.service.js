@@ -20,14 +20,16 @@ const ROUTE_ALIASES = {
   '/contact': '/contact-us',
 };
 
+const TAB_LOGO_FALLBACK = '/02%20-%20Copy%20-%20Copy.png';
+
 const DEFAULT_FALLBACK_SEO = {
   title: 'TAITON - Architectural Hardware Solutions',
   description:
     'TAITON Architectural Hardware offers premium glass solutions, automatic doors, digital locks, sliding folding systems, shower cubicles, and innovative space hardware.',
   focusKeywords: 'architectural hardware, glass fittings, sliding systems, digital locks',
   keywords: 'TAITON, floor springs, patch fittings, shower enclosures, automatic doors',
-  ogImage: '/Taiton/banners/1.webp',
-  ogImageAlt: 'TAITON Architectural Hardware',
+  ogImage: TAB_LOGO_FALLBACK,
+  ogImageAlt: 'TAITON Architectural Hardware Logo',
   robots: 'index, follow',
   schemaType: 'WebSite',
 };
@@ -55,25 +57,45 @@ function normalizeRouteCandidates(rawPath = '/') {
   return Array.from(new Set(candidates));
 }
 
+function encodePathSpaces(pathStr) {
+  return String(pathStr || '').replace(/ /g, '%20');
+}
+
 function toAbsoluteUrl(maybePath, origin) {
   if (!maybePath) return '';
   const val = String(maybePath).trim();
   if (!val) return '';
   if (val.includes('/uploads/')) {
-    const uploadPath = val.substring(val.indexOf('/uploads/'));
+    const uploadPath = encodePathSpaces(val.substring(val.indexOf('/uploads/')));
     const cpanelBase = (config.cpanelBaseUrl || '').replace(/\/+$/, '');
     if (cpanelBase) return `${cpanelBase}${uploadPath}`;
     return origin ? `${origin.replace(/\/+$/, '')}${uploadPath}` : uploadPath;
   }
   if (val.startsWith('uploads/')) {
+    const uploadPath = encodePathSpaces(val);
     const cpanelBase = (config.cpanelBaseUrl || '').replace(/\/+$/, '');
-    if (cpanelBase) return `${cpanelBase}/${val}`;
-    return origin ? `${origin.replace(/\/+$/, '')}/${val}` : `/${val}`;
+    if (cpanelBase) return `${cpanelBase}/${uploadPath}`;
+    return origin ? `${origin.replace(/\/+$/, '')}/${uploadPath}` : `/${uploadPath}`;
   }
-  if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) return val;
-  if (!origin) return val.startsWith('/') ? val : `/${val}`;
+  if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:')) return encodePathSpaces(val);
+  const safePath = encodePathSpaces(val.startsWith('/') ? val : `/${val}`);
+  if (!origin) return safePath;
   const cleanOrigin = origin.replace(/\/+$/, '');
-  return `${cleanOrigin}${val.startsWith('/') ? val : `/${val}`}`;
+  return `${cleanOrigin}${safePath}`;
+}
+
+function firstJsonImg(raw) {
+  if (!raw) return '';
+  if (Array.isArray(raw)) return String(raw[0] || '').trim();
+  const s = String(raw).trim();
+  if (!s) return '';
+  if (s.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed) && parsed[0]) return String(parsed[0]).trim();
+    } catch (_) { /* ignore */ }
+  }
+  return s;
 }
 
 function escapeHtml(str) {
@@ -127,10 +149,29 @@ class SeoService {
     let row = null;
     let entityFallback = null;
 
+    // Detect clean slug-style paths: /product/:slug, /products/:slug, /product-detail/:slug, /blog/:slug, /blogs/:slug, /blog-detail/:slug, /product-list/:slug, /product-category/:slug, /category/:slug
+    const cleanPathLower = pathOnly.split('?')[0].replace(/\/+$/, '').toLowerCase();
+    let entityRouteType = canonicalPath;
+    let routeSlugArg = '';
+    const productSlugMatch = cleanPathLower.match(/^\/(?:product|products|product-detail)\/([^/]+)$/);
+    const blogSlugMatch = cleanPathLower.match(/^\/(?:blog|blogs|blog-detail)\/([^/]+)$/);
+    const catSlugMatch = cleanPathLower.match(/^\/(?:product-list|product-category|category)\/([^/]+)$/);
+
+    if (productSlugMatch) {
+      entityRouteType = '/product-detail';
+      routeSlugArg = decodeURIComponent(productSlugMatch[1]);
+    } else if (blogSlugMatch) {
+      entityRouteType = '/blog-detail';
+      routeSlugArg = decodeURIComponent(blogSlugMatch[1]);
+    } else if (catSlugMatch) {
+      entityRouteType = '/product-category';
+      routeSlugArg = decodeURIComponent(catSlugMatch[1]);
+    }
+
     try {
       // 1. Check entity-specific SEO for deep-link detail pages
-      if (canonicalPath === '/blog-detail' && (parsedQuery.id || parsedQuery.slug)) {
-        const key = parsedQuery.id || parsedQuery.slug;
+      if (entityRouteType === '/blog-detail' && (parsedQuery.id || parsedQuery.slug || routeSlugArg)) {
+        const key = parsedQuery.id || parsedQuery.slug || routeSlugArg;
         const detail = await catalogService.getBlogDetail(key, cleanOrg);
         if (detail?.blog) {
           const b = detail.blog;
@@ -145,35 +186,64 @@ class SeoService {
             schemaType: 'BlogPosting',
           };
         }
-      } else if (canonicalPath === '/product-detail' && parsedQuery.id) {
-        row = await this._findSeoRow([`prd-${parsedQuery.id}`, String(parsedQuery.id)], cleanOrg);
+      } else if (
+        entityRouteType === '/product-detail' &&
+        (parsedQuery.code || parsedQuery.slug || parsedQuery.id || parsedQuery.sku || routeSlugArg)
+      ) {
+        const pdtKey = String(parsedQuery.code || parsedQuery.slug || parsedQuery.id || parsedQuery.sku || routeSlugArg).trim();
+        const isNum = /^\d+$/.test(pdtKey);
         const [pRows] = await pool.query(
-          `SELECT p.id, p.product, p.pdt_code, p.primary_img, info.\`desc\`
+          `SELECT p.id, p.product, p.pdt_code, p.url_slug, p.primary_img, info.\`desc\`, info.pdt_imgs,
+                  (SELECT NULLIF(TRIM(v.primary_img), '') FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) AS variant_img,
+                  (SELECT v.imgs FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.imgs IS NOT NULL AND TRIM(v.imgs) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) AS variant_imgs
            FROM tb_pdt_products p
            LEFT JOIN tb_pdt_product_info info ON info.pdt_id = p.id
-           WHERE p.id = ? AND ${this._orgFilterSql('p.org_code')} LIMIT 1`,
-          [Number(parsedQuery.id), cleanOrg]
+           WHERE (p.pdt_code = ? OR p.id = ? OR LOWER(p.url_slug) = LOWER(?)
+                  OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) LIMIT 1))
+             AND ${this._orgFilterSql('p.org_code')}
+           LIMIT 1`,
+          [pdtKey, isNum ? Number(pdtKey) : -1, pdtKey, pdtKey, cleanOrg]
         );
         if (pRows.length > 0) {
           const p = pRows[0];
+          row = await this._findSeoRow([`prd-${p.id}`, String(p.id), p.url_slug || ''].filter(Boolean), cleanOrg);
+          const resolvedPdtImg =
+            firstJsonImg(p.primary_img) ||
+            firstJsonImg(p.variant_img) ||
+            firstJsonImg(p.pdt_imgs) ||
+            firstJsonImg(p.variant_imgs) ||
+            DEFAULT_FALLBACK_SEO.ogImage;
           entityFallback = {
             title: `${p.product}${p.pdt_code ? ` (${p.pdt_code})` : ''} | TAITON`,
             description: p.desc || `${p.product} — TAITON Architectural Hardware`,
             keywords: `${p.product}, ${p.pdt_code || ''}, TAITON architectural hardware`,
-            img: p.primary_img || DEFAULT_FALLBACK_SEO.ogImage,
+            img: resolvedPdtImg,
             imgAlt: p.product,
             ogType: 'product',
             schemaType: 'Product',
           };
+        } else if (isNum) {
+          row = await this._findSeoRow([`prd-${pdtKey}`, pdtKey], cleanOrg);
         }
-      } else if (canonicalPath === '/product-category' && parsedQuery.id) {
-        row = await this._findSeoRow([`cat-${parsedQuery.id}`, `subcat-${parsedQuery.id}`], cleanOrg);
+      } else if (
+        (entityRouteType === '/product-category' || entityRouteType === '/product-list') &&
+        (parsedQuery.subSubId || parsedQuery.subId || parsedQuery.catId || parsedQuery.cat || parsedQuery.id || routeSlugArg)
+      ) {
+        const catKey = String(
+          parsedQuery.subSubId || parsedQuery.subId || parsedQuery.catId || parsedQuery.cat || parsedQuery.id || routeSlugArg
+        ).trim();
+        const isNum = /^\d+$/.test(catKey);
         const [cRows] = await pool.query(
-          `SELECT id, category, description, img, banner_img FROM tb_pdt_categories WHERE id = ? AND ${this._orgFilterSql('org_code')} LIMIT 1`,
-          [Number(parsedQuery.id), cleanOrg]
+          `SELECT id, category, url_slug, description, img, banner_img
+           FROM tb_pdt_categories
+           WHERE (id = ? OR LOWER(url_slug) = LOWER(?) OR category LIKE ?)
+             AND ${this._orgFilterSql('org_code')}
+           LIMIT 1`,
+          [isNum ? Number(catKey) : -1, catKey, `%${catKey.replace(/-/g, ' ')}%`, cleanOrg]
         );
         if (cRows.length > 0) {
           const c = cRows[0];
+          row = await this._findSeoRow([`cat-${c.id}`, `subcat-${c.id}`, c.url_slug || ''].filter(Boolean), cleanOrg);
           entityFallback = {
             title: `${c.category} | TAITON Architectural Hardware`,
             description: c.description || `Explore TAITON ${c.category} architectural hardware solutions.`,
@@ -182,6 +252,23 @@ class SeoService {
             imgAlt: c.category,
             ogType: 'website',
             schemaType: 'CollectionPage',
+          };
+        }
+      } else if (entityRouteType === '/catalogue-view' && parsedQuery.id) {
+        const [catgRows] = await pool.query(
+          `SELECT id, title, thumbnail_img, image_1 FROM tb_web_catalogs WHERE id = ? AND ${this._orgFilterSql('org_code')} LIMIT 1`,
+          [Number(parsedQuery.id) || 0, cleanOrg]
+        );
+        if (catgRows.length > 0) {
+          const ct = catgRows[0];
+          entityFallback = {
+            title: `${ct.title || 'Catalogue'} | TAITON Catalogues`,
+            description: `Explore ${ct.title || 'TAITON Product Catalogue'} interactive PDF & flipbook.`,
+            keywords: `${ct.title || 'Catalogue'}, TAITON architectural hardware`,
+            img: ct.thumbnail_img || ct.image_1 || DEFAULT_FALLBACK_SEO.ogImage,
+            imgAlt: ct.title || 'TAITON Catalogue',
+            ogType: 'website',
+            schemaType: 'WebPage',
           };
         }
       }
@@ -195,18 +282,24 @@ class SeoService {
     }
 
     const baseOrigin = origin ? origin.replace(/\/+$/, '') : '';
+    const keptQueryEntries = Object.entries(parsedQuery).filter(
+      ([k, v]) => v !== undefined && v !== '' && !['route', 'path', 'org_code'].includes(k)
+    );
+    const rebuiltSearch = keptQueryEntries.length > 0
+      ? `?${new URLSearchParams(keptQueryEntries.map(([k, v]) => [k, String(v)])).toString()}`
+      : '';
     const fullCurrentUrl = baseOrigin
-      ? `${baseOrigin}${pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`}${parsedQuery.id ? `?id=${encodeURIComponent(parsedQuery.id)}` : ''}`
-      : canonicalPath;
+      ? `${baseOrigin}${pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`}${rebuiltSearch}`
+      : `${canonicalPath}${rebuiltSearch}`;
 
     const title = row?.title || entityFallback?.title || DEFAULT_FALLBACK_SEO.title;
     const description = row?.description || entityFallback?.description || DEFAULT_FALLBACK_SEO.description;
     const focusKeywords = row?.focus_keywords || DEFAULT_FALLBACK_SEO.focusKeywords;
     const secondaryKeywords = row?.keywords || entityFallback?.keywords || DEFAULT_FALLBACK_SEO.keywords;
     const combinedKeywords = [focusKeywords, secondaryKeywords].filter(Boolean).join(', ');
-    const ogTitle = row?.og_title || title;
-    const ogDescription = row?.og_description || description;
-    const rawImg = row?.img || entityFallback?.img || DEFAULT_FALLBACK_SEO.ogImage;
+    const ogTitle = row?.og_title || entityFallback?.title || title;
+    const ogDescription = row?.og_description || entityFallback?.description || description;
+    const rawImg = entityFallback?.img || row?.img || DEFAULT_FALLBACK_SEO.ogImage;
     const ogImage = toAbsoluteUrl(rawImg, baseOrigin);
     const ogImageAlt = row?.img_alt || entityFallback?.imgAlt || ogTitle;
     const canonicalUrl = row?.canonical_url
@@ -284,6 +377,9 @@ class SeoService {
       .join('\n  ');
 
     let updated = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+    updated = updated
+      .replace(/<meta\s+(?:property|name)=["'](?:og:|twitter:|keywords|robots)[^"']*["'][^>]*>\s*/gi, '')
+      .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, '');
     if (/<meta\s+name=["']description["'][\s\S]*?>/i.test(updated)) {
       updated = updated.replace(
         /<meta\s+name=["']description["'][\s\S]*?>/i,

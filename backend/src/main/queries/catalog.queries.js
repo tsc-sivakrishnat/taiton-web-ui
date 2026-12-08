@@ -16,7 +16,7 @@ const catalogQueries = {
   async getCategories(orgCode = config.orgCode) {
     const org = orgClause('org_code', orgCode);
     const [rows] = await pool.query(
-      `SELECT id, org_code, type, parent_id, category AS name, category AS title, category, description, img AS image, img, banner_img, catalog_id, status, sort_order
+      `SELECT id, org_code, type, parent_id, category AS name, category AS title, category, description, img AS image, img, banner_img, catalog_id, url_slug, status, sort_order
        FROM tb_pdt_categories
        WHERE status = 'live' AND ${org.clause}
        ORDER BY sort_order ASC, id ASC`,
@@ -36,10 +36,11 @@ const catalogQueries = {
       if (isNum) {
         parentIds = [Number(catId)];
       } else {
-        const clean = String(catId).toLowerCase().replace(/-/g, ' ');
+        const cleanRaw = String(catId).trim().toLowerCase();
+        const clean = cleanRaw.replace(/-/g, ' ');
         const [found] = await pool.query(
-          `SELECT id FROM tb_pdt_categories WHERE status = 'live' AND ${org.clause} AND (category LIKE ? OR id = ?)`,
-          [...org.params, `%${clean}%`, Number(catId) || 0]
+          `SELECT id FROM tb_pdt_categories WHERE status = 'live' AND ${org.clause} AND (LOWER(url_slug) = ? OR category LIKE ? OR id = ?)`,
+          [...org.params, cleanRaw, `%${clean}%`, Number(catId) || 0]
         );
         parentIds = found.map((f) => f.id);
       }
@@ -81,7 +82,7 @@ const catalogQueries = {
 
     if (filterTarget && filterTarget !== 'All' && filterTarget !== 'all') {
       const [allCats] = await pool.query(
-        `SELECT id, parent_id, type, category FROM tb_pdt_categories WHERE status = 'live' AND ${org.clause}`,
+        `SELECT id, parent_id, type, category, url_slug FROM tb_pdt_categories WHERE status = 'live' AND ${org.clause}`,
         org.params
       );
 
@@ -90,10 +91,12 @@ const catalogQueries = {
       if (isNum) {
         matchedRootIds.add(Number(filterTarget));
       } else {
-        const cleanTarget = String(filterTarget).toLowerCase().replace(/-/g, ' ');
+        const rawTarget = String(filterTarget).trim().toLowerCase();
+        const cleanTarget = rawTarget.replace(/-/g, ' ');
         for (const c of allCats) {
+          const cSlug = String(c.url_slug || '').trim().toLowerCase();
           const cName = (c.category || '').toLowerCase();
-          if (cName.includes(cleanTarget) || cleanTarget.includes(cName)) {
+          if ((cSlug && cSlug === rawTarget) || cName.includes(cleanTarget) || cleanTarget.includes(cName)) {
             matchedRootIds.add(c.id);
           }
         }
@@ -117,7 +120,7 @@ const catalogQueries = {
     await this.ensureProductColorColumns();
     let sql = `
       SELECT 
-        p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.product AS name, 
+        p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.url_slug, p.product AS name, 
         p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.default_colour_id, p.colours AS product_colours, p.colour_ids, p.status,
         c.category AS direct_category_name,
         c.type AS direct_category_type,
@@ -201,7 +204,7 @@ const catalogQueries = {
     const orgP = orgClause('p.org_code', orgCode);
     const [rows] = await pool.query(
       `SELECT 
-        p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.product AS name, 
+        p.id, p.org_code, p.parent_id AS category_id, p.sub_id, p.pdt_code AS code, p.url_slug, p.product AS name, 
         p.primary_img AS image, p.brand AS product_brand, p.default_colour AS product_default_colour, p.default_colour_id, p.colours AS product_colours, p.colour_ids, p.status,
         c.category AS direct_category_name,
         c.type AS direct_category_type,
@@ -217,9 +220,14 @@ const catalogQueries = {
       LEFT JOIN tb_pdt_categories parent_cat ON c.parent_id = parent_cat.id
       LEFT JOIN tb_pdt_categories grandparent_cat ON parent_cat.parent_id = grandparent_cat.id
       LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
-      WHERE (p.pdt_code = ? OR p.id = ?) AND p.status = 'live' AND ${orgP.clause}
+      WHERE (
+        p.pdt_code = ?
+        OR p.id = ?
+        OR LOWER(p.url_slug) = LOWER(?)
+        OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) AND LOWER(TRIM(v2.status)) IN ('live', 'active', '1') LIMIT 1)
+      ) AND p.status = 'live' AND ${orgP.clause}
       LIMIT 1`,
-      [String(codeOrId), numId, ...orgP.params]
+      [String(codeOrId), numId, String(codeOrId).trim(), String(codeOrId).trim(), ...orgP.params]
     );
 
     if (!rows[0]) return null;

@@ -101,8 +101,8 @@ class UiLayoutService {
             const placeholders = selectedProdIds.map(() => '?').join(',');
             const [[prodRows], variantRows, colorMap] = await Promise.all([
               pool.query(
-                `SELECT p.id, p.pdt_code, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
-                        (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
+                `SELECT p.id, p.pdt_code, p.url_slug, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
+                        (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
                  FROM tb_pdt_products p
                  LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
                  WHERE p.id IN (${placeholders}) AND LOWER(p.status) IN ('live', 'active', 'ready_to_live', 'approved')`,
@@ -138,14 +138,14 @@ class UiLayoutService {
                 }
                 return s;
               }
+              if (variantImg && typeof variantImg === 'string' && variantImg.trim()) {
+                return variantImg.trim();
+              }
               if (pdtImgs) {
                 try {
                   const arr = typeof pdtImgs === 'string' ? JSON.parse(pdtImgs) : pdtImgs;
                   if (Array.isArray(arr) && arr[0]) return String(arr[0]);
                 } catch { /* ignore */ }
-              }
-              if (variantImg && typeof variantImg === 'string' && variantImg.trim()) {
-                return variantImg.trim();
               }
               return '';
             };
@@ -154,19 +154,22 @@ class UiLayoutService {
               .map((pid) => {
                 const found = pMap.get(pid);
                 if (found) {
-                  const imgVal = extractFirstImg(found.primary_img, found.pdt_imgs, found.variant_img);
+                  const pVariants = variantsByPdtId.get(Number(found.id)) || [];
+                  const variantFallbackImg = pVariants.find((v) => v.image)?.image || found.variant_img || '';
+                  const imgVal = extractFirstImg(found.primary_img, found.pdt_imgs, variantFallbackImg);
                   return {
                     id: found.id,
                     pdt_code: found.pdt_code || '',
                     code: found.pdt_code || '',
+                    urlSlug: found.url_slug || '',
                     product: found.product || `Product #${found.id}`,
                     title: found.product || `Product #${found.id}`,
                     desc: found.description || '',
                     description: found.description || '',
                     primary_img: imgVal,
                     image: imgVal,
-                    variants: variantsByPdtId.get(Number(found.id)) || [],
-                    linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : '/products',
+                    variants: pVariants,
+                    linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : (found.url_slug ? `/product/${encodeURIComponent(found.url_slug)}` : '/products'),
                   };
                 }
                 return Array.isArray(parsed.items) ? parsed.items.find((it) => Number(it.id) === pid) : null;

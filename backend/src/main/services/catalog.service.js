@@ -336,6 +336,7 @@ class CatalogService {
                 bannerImage: s2.banner_img || '',
                 banner_img: s2.banner_img || '',
                 catalogId: s2.catalog_id || null,
+                urlSlug: s2.url_slug || '',
                 url: `/product-list?catId=${s2.id}`,
               }));
 
@@ -348,6 +349,7 @@ class CatalogService {
               bannerImage: sc.banner_img || '',
               banner_img: sc.banner_img || '',
               catalogId: sc.catalog_id || null,
+              urlSlug: sc.url_slug || '',
               url: `/product-list?catId=${sc.id}`,
               items,
             };
@@ -362,6 +364,7 @@ class CatalogService {
           bannerImage: cat.banner_img || '',
           banner_img: cat.banner_img || '',
           catalogId: cat.catalog_id || null,
+          urlSlug: cat.url_slug || '',
           url: `/product-list?catId=${cat.id}`,
           subcategories,
         };
@@ -433,6 +436,7 @@ class CatalogService {
         return {
           id: p.id,
           code: p.code || String(p.id),
+          urlSlug: p.url_slug || '',
           name: p.name || '',
           fullname: p.name || '',
           brand: p.brand || p.product_brand || '',
@@ -447,6 +451,7 @@ class CatalogService {
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
           image: p.image || firstVariantImg || firstPdtImg || '',
+          images: Array.isArray(parsedPdtImgs) ? parsedPdtImgs.filter(Boolean) : [],
           price: formatPriceString(p.price),
           description: p.description || '',
           features,
@@ -510,6 +515,7 @@ class CatalogService {
         product: {
           id: p.id,
           code: p.code || '',
+          urlSlug: p.url_slug || '',
           name: p.name || '',
           fullname: p.name || '',
           brand: p.brand || p.product_brand || '',
@@ -582,6 +588,12 @@ class CatalogService {
           const editionLabel = (r.edition && String(r.edition).trim())
             ? String(r.edition).trim()
             : (r.publish_year ? String(r.publish_year) : '');
+          const cleanCatFile = (u) => {
+            const s = String(u || '').trim();
+            return !s || s === '#' || s === '/' || s === 'null' || s === 'undefined' ? '' : s;
+          };
+          const cleanFile = cleanCatFile(r.downloadUrl || r.file_url);
+          const cleanPricedFile = cleanCatFile(r.downloadUrlPriced || r.file_url_priced);
           return {
             id: r.id,
             title: r.title || '',
@@ -589,10 +601,10 @@ class CatalogService {
             category: r.category || '',
             image: r.image || '',
             thumbnail_img: r.image || '',
-            downloadUrl: r.downloadUrl || r.file_url || '',
-            file_url: r.file_url || r.downloadUrl || '',
-            downloadUrlPriced: r.downloadUrlPriced || r.file_url_priced || '',
-            file_url_priced: r.file_url_priced || r.downloadUrlPriced || '',
+            downloadUrl: cleanFile,
+            file_url: cleanFile,
+            downloadUrlPriced: cleanPricedFile,
+            file_url_priced: cleanPricedFile,
             publish_year: r.publish_year || '',
             edition: editionLabel,
             updated_badge: r.updated_badge || '',

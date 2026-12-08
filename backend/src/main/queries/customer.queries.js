@@ -114,7 +114,11 @@ module.exports = {
   getRecentlyViewed: `
     SELECT r.id, r.customer_id, r.pdt_id, r.viewed_at,
            p.pdt_code AS product_code, p.product AS product_name,
-           pi.price AS product_price, p.primary_img AS product_image
+           pi.price AS product_price, pi.pdt_imgs,
+           COALESCE(
+             NULLIF(TRIM(p.primary_img), ''),
+             (SELECT NULLIF(TRIM(v.primary_img), '') FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1)
+           ) AS product_image
     FROM tb_web_recently_viewed r
     LEFT JOIN tb_pdt_products p ON r.pdt_id = p.id
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id

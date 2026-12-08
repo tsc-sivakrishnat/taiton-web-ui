@@ -245,26 +245,35 @@ class CustomerService {
    */
   async getRecentlyViewed(customerId) {
     const [rows] = await pool.query(queries.getRecentlyViewed, [customerId]);
-    return rows.map((r) => ({
-      id: r.rv_id || r.id,
-      pdt_id: r.pdt_id,
-      code: r.product_code,
-      name: r.product_name,
-      fullname: r.product_name,
-      price: r.product_price,
-      image: r.product_image,
-      product_code: r.product_code,
-      product_name: r.product_name,
-      product_image: r.product_image,
-      viewed_at: r.viewed_at,
-      product: {
+    return rows.map((r) => {
+      let resolvedImg = r.product_image || '';
+      if (!resolvedImg && r.pdt_imgs) {
+        try {
+          const parsed = typeof r.pdt_imgs === 'string' ? JSON.parse(r.pdt_imgs) : r.pdt_imgs;
+          if (Array.isArray(parsed) && parsed[0]) resolvedImg = String(parsed[0]);
+        } catch (_) {}
+      }
+      return {
+        id: r.rv_id || r.id,
+        pdt_id: r.pdt_id,
         code: r.product_code,
         name: r.product_name,
         fullname: r.product_name,
         price: r.product_price,
-        image: r.product_image,
-      },
-    }));
+        image: resolvedImg,
+        product_code: r.product_code,
+        product_name: r.product_name,
+        product_image: resolvedImg,
+        viewed_at: r.viewed_at,
+        product: {
+          code: r.product_code,
+          name: r.product_name,
+          fullname: r.product_name,
+          price: r.product_price,
+          image: resolvedImg,
+        },
+      };
+    });
   }
 
   async addRecentlyViewed(customerId, pdt_id) {
