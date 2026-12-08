@@ -254,21 +254,26 @@ function resolveProductColorsFromCommons(p, colorMap = {}) {
   };
 }
 
-function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}) {
+function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}, resolvedColor = {}) {
   const lookupColor = (label) => colorMap[String(label || '').trim().toLowerCase()] || {};
+  const fallbackColor = resolvedColor?.defaultColour
+    || (Array.isArray(resolvedColor?.colours) && resolvedColor.colours.length === 1 ? resolvedColor.colours[0] : '')
+    || '';
   if (Array.isArray(dbVariants) && dbVariants.length > 0) {
     return dbVariants.map((v) => {
       const parsedImgs = safeJsonParse(v.imgs, []);
       const imgs = Array.isArray(parsedImgs)
         ? parsedImgs.filter((x) => typeof x === 'string' && x.trim())
         : (typeof v.imgs === 'string' && v.imgs.trim() ? [v.imgs.trim()] : []);
-      const meta = lookupColor(v.colour || v.name);
+      const rawColour = String(v.colour || '').trim() || fallbackColor;
+      const meta = lookupColor(rawColour);
+      const resolvedName = meta.name || rawColour;
       return {
         id: v.id,
         code: v.code || '',
         name: v.name || '',
-        colour: v.colour || '',
-        color: v.colour || v.name || '',
+        colour: resolvedName,
+        color: resolvedName || v.name || '',
         price: formatPriceString(v.price),
         sku: v.sku || '',
         image: v.image || '',
@@ -280,16 +285,18 @@ function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}
   }
   if (Array.isArray(infoVariants) && infoVariants.length > 0) {
     return infoVariants.map((v, i) => {
-      const meta = lookupColor(v.colour || v.color || v.name);
+      const rawColour = String(v.colour || v.color || '').trim() || fallbackColor;
+      const meta = lookupColor(rawColour);
+      const resolvedName = meta.name || rawColour;
       return {
         id: i + 1,
         code: v.sku || '',
-        name: v.name || v.colour || v.color || '',
-        colour: v.colour || v.color || '',
-        color: v.colour || v.color || v.name || '',
+        name: v.name || v.variantName || resolvedName || '',
+        colour: resolvedName,
+        color: resolvedName || v.name || '',
         price: formatPriceString(v.price),
         sku: v.sku || '',
-        image: v.image || '',
+        image: v.image || v.variantDisplay || '',
         imgs: Array.isArray(v.imgs) ? v.imgs : [],
         hexCode: v.hexCode || v.hex_code || meta.hexCode || '',
         colorImage: meta.colorImage || '',
@@ -416,6 +423,13 @@ class CatalogService {
         const kits = normalizeKitsList(p.kits);
         const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
         const dbVariants = variantsByPdtId.get(Number(p.id)) || [];
+        const formattedVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+        const firstVariantImg =
+          formattedVariants.find((v) => v.image)?.image ||
+          formattedVariants.find((v) => Array.isArray(v.imgs) && v.imgs.length > 0)?.imgs?.[0] ||
+          '';
+        const parsedPdtImgs = safeJsonParse(p.pdt_imgs, []);
+        const firstPdtImg = Array.isArray(parsedPdtImgs) ? (parsedPdtImgs[0] || '') : '';
         return {
           id: p.id,
           code: p.code || String(p.id),
@@ -432,12 +446,12 @@ class CatalogService {
           category: p.category_name || '',
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
-          image: p.image || '',
+          image: p.image || firstVariantImg || firstPdtImg || '',
           price: formatPriceString(p.price),
           description: p.description || '',
           features,
           specifications: specs,
-          variants: formatProductVariants(dbVariants, infoVariants, colorMap),
+          variants: formattedVariants,
           url: `/product-detail?code=${encodeURIComponent(p.code || p.id)}`,
         };
       });
@@ -489,7 +503,7 @@ class CatalogService {
         }
       }
 
-      const finalVariants = formatProductVariants(dbVariants, infoVariants, colorMap);
+      const finalVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
 
       return {
         success: true,
@@ -516,7 +530,7 @@ class CatalogService {
           description: p.description || '',
           price: formatPriceString(p.price),
           images,
-          image: images[0] || '',
+          image: images[0] || finalVariants[0]?.image || finalVariants[0]?.imgs?.[0] || '',
           features,
           specifications: specs,
           specType: specsDetailed.specType,
