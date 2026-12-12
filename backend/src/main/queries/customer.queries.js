@@ -41,8 +41,23 @@ module.exports = {
   getCartItems: `
     SELECT c.id, c.customer_id, c.pdt_id, c.variant_id, c.qty, c.created_at, c.updated_at,
            p.pdt_code AS product_code, p.product AS product_name,
-           pi.price AS product_price, p.primary_img AS product_image,
-           v.var_code, v.name AS variant_name, v.colour AS variant_color, v.price AS variant_price, v.primary_img AS variant_image
+           pi.price AS product_price, pi.pdt_imgs, p.primary_img AS product_image, p.default_colour,
+           v.var_code, v.name AS variant_name, v.colour AS variant_color, v.price AS variant_price,
+           v.primary_img AS variant_image, v.imgs AS variant_imgs,
+           (SELECT fv.primary_img FROM tb_pdt_variants fv
+            WHERE fv.pdt_id = p.id
+              AND (fv.status IS NULL OR TRIM(fv.status) = '' OR LOWER(TRIM(fv.status)) IN ('live', 'active', '1'))
+            ORDER BY CASE WHEN p.default_colour IS NOT NULL AND TRIM(p.default_colour) != '' AND LOWER(TRIM(fv.colour)) = LOWER(TRIM(p.default_colour)) THEN 0 ELSE 1 END,
+                     CASE WHEN fv.primary_img IS NOT NULL AND TRIM(fv.primary_img) != '' AND TRIM(fv.primary_img) != '[]' THEN 0 ELSE 1 END,
+                     fv.sort_order ASC, fv.id ASC
+            LIMIT 1) AS fallback_variant_image,
+           (SELECT fv.imgs FROM tb_pdt_variants fv
+            WHERE fv.pdt_id = p.id
+              AND (fv.status IS NULL OR TRIM(fv.status) = '' OR LOWER(TRIM(fv.status)) IN ('live', 'active', '1'))
+            ORDER BY CASE WHEN p.default_colour IS NOT NULL AND TRIM(p.default_colour) != '' AND LOWER(TRIM(fv.colour)) = LOWER(TRIM(p.default_colour)) THEN 0 ELSE 1 END,
+                     CASE WHEN fv.imgs IS NOT NULL AND TRIM(fv.imgs) != '' AND TRIM(fv.imgs) != '[]' THEN 0 ELSE 1 END,
+                     fv.sort_order ASC, fv.id ASC
+            LIMIT 1) AS fallback_variant_imgs
     FROM tb_web_cart c
     LEFT JOIN tb_pdt_products p ON c.pdt_id = p.id
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
@@ -83,8 +98,23 @@ module.exports = {
   getWishlistItems: `
     SELECT w.id, w.customer_id, w.pdt_id, w.variant_id, w.created_at,
            p.pdt_code AS product_code, p.product AS product_name,
-           pi.price AS product_price, p.primary_img AS product_image,
-           v.var_code, v.name AS variant_name, v.colour AS variant_color, v.price AS variant_price
+           pi.price AS product_price, pi.pdt_imgs, p.primary_img AS product_image, p.default_colour,
+           v.var_code, v.name AS variant_name, v.colour AS variant_color, v.price AS variant_price,
+           v.primary_img AS variant_image, v.imgs AS variant_imgs,
+           (SELECT fv.primary_img FROM tb_pdt_variants fv
+            WHERE fv.pdt_id = p.id
+              AND (fv.status IS NULL OR TRIM(fv.status) = '' OR LOWER(TRIM(fv.status)) IN ('live', 'active', '1'))
+            ORDER BY CASE WHEN p.default_colour IS NOT NULL AND TRIM(p.default_colour) != '' AND LOWER(TRIM(fv.colour)) = LOWER(TRIM(p.default_colour)) THEN 0 ELSE 1 END,
+                     CASE WHEN fv.primary_img IS NOT NULL AND TRIM(fv.primary_img) != '' AND TRIM(fv.primary_img) != '[]' THEN 0 ELSE 1 END,
+                     fv.sort_order ASC, fv.id ASC
+            LIMIT 1) AS fallback_variant_image,
+           (SELECT fv.imgs FROM tb_pdt_variants fv
+            WHERE fv.pdt_id = p.id
+              AND (fv.status IS NULL OR TRIM(fv.status) = '' OR LOWER(TRIM(fv.status)) IN ('live', 'active', '1'))
+            ORDER BY CASE WHEN p.default_colour IS NOT NULL AND TRIM(p.default_colour) != '' AND LOWER(TRIM(fv.colour)) = LOWER(TRIM(p.default_colour)) THEN 0 ELSE 1 END,
+                     CASE WHEN fv.imgs IS NOT NULL AND TRIM(fv.imgs) != '' AND TRIM(fv.imgs) != '[]' THEN 0 ELSE 1 END,
+                     fv.sort_order ASC, fv.id ASC
+            LIMIT 1) AS fallback_variant_imgs
     FROM tb_web_wishlist w
     LEFT JOIN tb_pdt_products p ON w.pdt_id = p.id
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
@@ -113,12 +143,11 @@ module.exports = {
   // Recently Viewed Queries (Strictly Last 10 items)
   getRecentlyViewed: `
     SELECT r.id, r.customer_id, r.pdt_id, r.viewed_at,
-           p.pdt_code AS product_code, p.product AS product_name,
-           pi.price AS product_price, pi.pdt_imgs,
-           COALESCE(
-             NULLIF(TRIM(p.primary_img), ''),
-             (SELECT NULLIF(TRIM(v.primary_img), '') FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1)
-           ) AS product_image
+           p.org_code, p.pdt_code AS product_code, p.product AS product_name,
+           p.primary_img AS product_image,
+           COALESCE(NULLIF(TRIM(p.default_colour), ''), pi.default_colour) AS default_colour,
+           p.default_colour_id,
+           pi.price AS product_price, pi.pdt_imgs
     FROM tb_web_recently_viewed r
     LEFT JOIN tb_pdt_products p ON r.pdt_id = p.id
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
@@ -149,5 +178,17 @@ module.exports = {
   clearRecentlyViewed: `
     DELETE FROM tb_web_recently_viewed
     WHERE customer_id = ?
+  `,
+
+  // Quoted Products History Queries (from tb_web_contact project quote requests)
+  getQuotedProductsByEmail: `
+    SELECT id, request_type, full_name, email, phone, subject, message, metadata_json, status, is_read, created_at
+    FROM tb_web_contact
+    WHERE (
+      LOWER(request_type) IN ('quoted_products', 'cart_quote', 'project_quote')
+      OR (LOWER(request_type) IN ('quick_quote', 'get_a_quote') AND metadata_json LIKE '%"quotedItems"%')
+    )
+      AND LOWER(TRIM(email)) = LOWER(TRIM(?))
+    ORDER BY created_at DESC, id DESC
   `
 };

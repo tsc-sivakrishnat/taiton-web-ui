@@ -101,7 +101,9 @@ class UiLayoutService {
             const placeholders = selectedProdIds.map(() => '?').join(',');
             const [[prodRows], variantRows, colorMap] = await Promise.all([
               pool.query(
-                `SELECT p.id, p.pdt_code, p.url_slug, p.product, p.primary_img, info.\`desc\` as description, info.pdt_imgs,
+                `SELECT p.id, p.pdt_code, p.url_slug, p.product, p.primary_img,
+                        COALESCE(NULLIF(TRIM(p.default_colour), ''), NULLIF(TRIM(info.default_colour), '')) as default_colour,
+                        info.\`desc\` as description, info.pdt_imgs,
                         (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
                  FROM tb_pdt_products p
                  LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
@@ -155,13 +157,20 @@ class UiLayoutService {
                 const found = pMap.get(pid);
                 if (found) {
                   const pVariants = variantsByPdtId.get(Number(found.id)) || [];
-                  const variantFallbackImg = pVariants.find((v) => v.image)?.image || found.variant_img || '';
-                  const imgVal = extractFirstImg(found.primary_img, found.pdt_imgs, variantFallbackImg);
+                  const defColKey = String(found.default_colour || '').trim().toLowerCase();
+                  const defVar = defColKey
+                    ? pVariants.find((v) =>
+                        [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defColKey)
+                      )
+                    : pVariants[0];
+                  const variantFallbackImg = defVar?.image || pVariants.find((v) => v.image)?.image || found.variant_img || '';
+                  const imgVal = variantFallbackImg || extractFirstImg(found.primary_img, found.pdt_imgs, variantFallbackImg);
                   return {
                     id: found.id,
                     pdt_code: found.pdt_code || '',
                     code: found.pdt_code || '',
                     urlSlug: found.url_slug || '',
+                    defaultColour: found.default_colour || defVar?.colour || defVar?.color || '',
                     product: found.product || `Product #${found.id}`,
                     title: found.product || `Product #${found.id}`,
                     desc: found.description || '',

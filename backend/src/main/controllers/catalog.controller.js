@@ -169,6 +169,7 @@ class CatalogController {
 
   // GET /api/settings
   async getSiteSettings(req, res) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       const result = await catalogService.getSiteSettings();
       return res.status(200).json(result);

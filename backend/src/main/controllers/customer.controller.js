@@ -189,6 +189,19 @@ class CustomerController {
       return res.status(500).json({ success: false, message: err.message });
     }
   }
+
+  /**
+   * Quoted Products History
+   */
+  async getQuotedProducts(req, res) {
+    try {
+      const quotes = await customerService.getQuotedProducts(req.customer.id);
+      return res.status(200).json({ success: true, quotes });
+    } catch (err) {
+      logger.error('[CustomerController] Get quoted products error:', err.message);
+      return res.status(500).json({ success: false, message: err.message });
+    }
+  }
 }
 
 module.exports = new CustomerController();

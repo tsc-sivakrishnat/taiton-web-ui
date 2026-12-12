@@ -427,7 +427,18 @@ class CatalogService {
         const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
         const dbVariants = variantsByPdtId.get(Number(p.id)) || [];
         const formattedVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+        const defaultColKey = String(resolvedColor.defaultColour || '').trim().toLowerCase();
+        const defaultVariant = defaultColKey
+          ? formattedVariants.find((v) =>
+              [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defaultColKey)
+            )
+          : formattedVariants[0];
+        const defaultVariantImg =
+          defaultVariant?.image ||
+          (Array.isArray(defaultVariant?.imgs) && defaultVariant.imgs[0]) ||
+          '';
         const firstVariantImg =
+          defaultVariantImg ||
           formattedVariants.find((v) => v.image)?.image ||
           formattedVariants.find((v) => Array.isArray(v.imgs) && v.imgs.length > 0)?.imgs?.[0] ||
           '';
@@ -450,7 +461,7 @@ class CatalogService {
           category: p.category_name || '',
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
-          image: p.image || firstVariantImg || firstPdtImg || '',
+          image: defaultVariantImg || p.image || firstVariantImg || firstPdtImg || '',
           images: Array.isArray(parsedPdtImgs) ? parsedPdtImgs.filter(Boolean) : [],
           price: formatPriceString(p.price),
           description: p.description || '',

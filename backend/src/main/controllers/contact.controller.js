@@ -45,17 +45,38 @@ class ContactController {
         centerName,
         preferredDate,
         preferredTime,
+        quotedItems,
+        cartItems,
+        totalQuantity,
+        estimatedTotal,
       } = req.body;
 
       const contactName = full_name || fullName || name || 'Website Visitor';
       const normalizedType = String(requestType || 'contact_us').toLowerCase();
+      const rawQuotedList = Array.isArray(quotedItems) ? quotedItems : (Array.isArray(cartItems) ? cartItems : []);
+      const cleanQuotedItems = rawQuotedList
+        .filter((it) => it && (it.name || it.code || it.productName || it.productCode))
+        .map((it) => ({
+          productId: it.productId || it.pdt_id || it.id || null,
+          code: String(it.code || it.productCode || '').trim(),
+          name: String(it.name || it.productName || '').trim(),
+          finish: String(it.finish || it.color || it.colour || '').trim(),
+          qty: Math.max(1, Number(it.qty) || 1),
+          price: it.price || '',
+          image: it.image || '',
+        }));
+
       const interestList = Array.isArray(interests)
         ? interests
-        : (interest ? String(interest).split(',').map((s) => s.trim()).filter(Boolean) : []);
+        : (interest
+            ? String(interest).split(',').map((s) => s.trim()).filter(Boolean)
+            : cleanQuotedItems.map((it) => `${it.code || it.name}${it.finish ? ` (${it.finish})` : ''} × ${it.qty}`));
 
       let resolvedSubject = subject;
       if (!resolvedSubject) {
-        if (normalizedType === 'visit_booking') {
+        if (normalizedType === 'quoted_products' || normalizedType === 'cart_quote' || normalizedType === 'project_quote') {
+          resolvedSubject = `Quoted Products (${cleanQuotedItems.length} item${cleanQuotedItems.length === 1 ? '' : 's'})`;
+        } else if (normalizedType === 'visit_booking') {
           resolvedSubject = centerName ? `Experience Center Visit: ${centerName}` : 'Experience Center Visit Booking';
         } else if (normalizedType === 'quick_quote' || normalizedType === 'get_a_quote') {
           resolvedSubject = 'Quick Quote / Enquiry';
@@ -66,8 +87,14 @@ class ContactController {
 
       const metadata = {
         formType: normalizedType,
-        sourcePage: sourcePage || (normalizedType === 'visit_booking' ? 'Experience Center Page' : normalizedType === 'quick_quote' ? 'Quick Quote Modal' : 'Contact Page'),
+        sourcePage: sourcePage || (normalizedType === 'quoted_products' ? 'Customer Cart' : normalizedType === 'visit_booking' ? 'Experience Center Page' : normalizedType === 'quick_quote' ? 'Quick Quote Modal' : 'Contact Page'),
         interests: interestList,
+        ...(cleanQuotedItems.length > 0 ? {
+          quotedItems: cleanQuotedItems,
+          totalProducts: cleanQuotedItems.length,
+          totalQuantity: Number(totalQuantity) || cleanQuotedItems.reduce((acc, it) => acc + it.qty, 0),
+          ...(estimatedTotal !== undefined && estimatedTotal !== null ? { estimatedTotal } : {}),
+        } : {}),
         ...(centerName ? { centerName } : {}),
         ...(preferredDate ? { preferredDate } : {}),
         ...(preferredTime ? { preferredTime } : {}),
@@ -75,10 +102,18 @@ class ContactController {
       };
 
       const msgParts = [];
+      if (cleanQuotedItems.length > 0) {
+        msgParts.push(
+          `Quoted Products (${cleanQuotedItems.length} items, Qty ${metadata.totalQuantity}):\n` +
+          cleanQuotedItems
+            .map((it, idx) => `${idx + 1}. ${it.code ? `${it.code} - ` : ''}${it.name}${it.finish ? ` [${it.finish}]` : ''} × ${it.qty}`)
+            .join('\n')
+        );
+      }
       if (centerName) msgParts.push(`Center: ${centerName}`);
       if (preferredDate) msgParts.push(`Preferred Date: ${preferredDate}`);
       if (preferredTime) msgParts.push(`Preferred Time: ${preferredTime}`);
-      if (interestList.length > 0) msgParts.push(`Product Interests: ${interestList.join(', ')}`);
+      if (interestList.length > 0 && cleanQuotedItems.length === 0) msgParts.push(`Product Interests: ${interestList.join(', ')}`);
       if (message) msgParts.push(message);
       const contactMsg = msgParts.join('\n');
 

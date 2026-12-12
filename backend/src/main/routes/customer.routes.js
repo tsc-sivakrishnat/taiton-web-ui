@@ -27,5 +27,9 @@ router.get('/customer/recently-viewed', requireAuth, (req, res) => customerContr
 router.post('/customer/recently-viewed', requireAuth, (req, res) => customerController.addRecentlyViewed(req, res));
 router.delete('/customer/recently-viewed', requireAuth, (req, res) => customerController.clearRecentlyViewed(req, res));
 
+// Protected Quoted Products History
+router.get('/customer/quoted-products', requireAuth, (req, res) => customerController.getQuotedProducts(req, res));
+router.get('/customer/quotes', requireAuth, (req, res) => customerController.getQuotedProducts(req, res));
+
 module.exports = router;
 
