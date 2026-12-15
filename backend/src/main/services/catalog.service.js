@@ -752,21 +752,35 @@ class CatalogService {
   }
 
   async getCareers(orgCode = config.orgCode) {
+    const cleanHtmlLines = (text) =>
+      String(text || '')
+        .replace(/<\s*br\s*\/?>/gi, '\n')
+        .replace(/<\/\s*(?:div|p|li|h[1-6]|tr|blockquote)\s*>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .split(/\r?\n/)
+        .map((s) => s.replace(/^[-•▶*]\s*/, '').trim())
+        .filter(Boolean);
+
     const toList = (val) => {
-      if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+      if (Array.isArray(val)) {
+        return val.flatMap((x) => cleanHtmlLines(x));
+      }
       if (typeof val === 'string') {
         const trimmed = val.trim();
         if (!trimmed) return [];
         if (trimmed.startsWith('[')) {
           try {
             const parsed = JSON.parse(trimmed);
-            if (Array.isArray(parsed)) return parsed.map((x) => String(x).trim()).filter(Boolean);
-          } catch (_) { /* fallback to line split */ }
+            if (Array.isArray(parsed)) return parsed.flatMap((x) => cleanHtmlLines(x));
+          } catch (_) { /* fallback to HTML/line split */ }
         }
-        return trimmed
-          .split(/\r?\n/)
-          .map((s) => s.replace(/^[-•▶*]\s*/, '').trim())
-          .filter(Boolean);
+        return cleanHtmlLines(trimmed);
       }
       return [];
     };
