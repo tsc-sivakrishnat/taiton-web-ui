@@ -471,17 +471,45 @@ const catalogQueries = {
   },
 
   /**
+   * Ensure career metadata columns exist on web_schema.tb_web_careers
+   */
+  async ensureCareersColumns() {
+    if (this._careersColsChecked) return;
+    const cols = [
+      ['experience', 'VARCHAR(160) NULL'],
+      ['qualification', 'VARCHAR(255) NULL'],
+      ['salary_range', 'VARCHAR(160) NULL'],
+      ['created_at', 'TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP'],
+    ];
+    let allOk = true;
+    try {
+      const [existing] = await pool.query('SHOW COLUMNS FROM `tb_web_careers`');
+      const existingSet = new Set((existing || []).map((r) => String(r.Field || '').toLowerCase()));
+      for (const [colName, colDef] of cols) {
+        if (!existingSet.has(colName.toLowerCase())) {
+          await pool.query(`ALTER TABLE \`tb_web_careers\` ADD COLUMN \`${colName}\` ${colDef}`);
+        }
+      }
+    } catch (_) {
+      allOk = false;
+    }
+    if (allOk) this._careersColsChecked = true;
+  },
+
+  /**
    * Get all live career openings from tb_web_careers
    */
   async getCareers(orgCode = config.orgCode) {
+    await this.ensureCareersColumns();
     const org = orgClause('org_code', orgCode);
     const [rows] = await pool.query(
       `SELECT id, org_code, title, department, location, employment_type,
-              description, requirements, apply_link, status, synced_at
+              experience, qualification, salary_range,
+              description, requirements, apply_link, status, created_at, synced_at
        FROM tb_web_careers
        WHERE status = 'live'
          AND ${org.clause}
-       ORDER BY id ASC`,
+       ORDER BY id DESC`,
       org.params
     );
     return rows;

@@ -794,11 +794,17 @@ class CatalogService {
         location: c.location || '',
         employmentType: c.employment_type || '',
         employment_type: c.employment_type || '',
+        experience: c.experience || '',
+        qualification: c.qualification || '',
+        salaryRange: c.salary_range || '',
+        salary_range: c.salary_range || '',
         description: c.description || '',
         requirements: c.requirements || '',
         jobDescriptions: toList(c.description),
         requiredSkills: toList(c.requirements),
         applyLink: c.apply_link || '',
+        createdAt: c.created_at || null,
+        postedAt: c.created_at || c.synced_at || null,
         syncedAt: c.synced_at || null,
       }));
       return { success: true, count: careers.length, careers };
