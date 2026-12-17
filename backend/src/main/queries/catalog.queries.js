@@ -209,10 +209,13 @@ const catalogQueries = {
         c.category AS direct_category_name,
         c.type AS direct_category_type,
         c.parent_id AS direct_parent_id,
+        c.catalog_id AS direct_catalog_id,
         parent_cat.id AS parent_cat_id,
         parent_cat.category AS parent_category_name,
+        parent_cat.catalog_id AS parent_catalog_id,
         grandparent_cat.id AS grandparent_cat_id,
         grandparent_cat.category AS grandparent_category_name,
+        grandparent_cat.catalog_id AS grandparent_catalog_id,
         pi.desc AS description, pi.price, pi.features, pi.specs, pi.addl_features, pi.pdt_imgs, pi.variants AS info_variants,
         pi.acces, pi.related_pdts, pi.brand, pi.default_colour, pi.colours, pi.kits
       FROM tb_pdt_products p
@@ -258,6 +261,7 @@ const catalogQueries = {
       root_category_id: rootCategoryId,
       subcategory_id: subcategoryId,
       sub_subcategory_id: subSubcategoryId,
+      catalog_id: r.direct_catalog_id || r.parent_catalog_id || r.grandparent_catalog_id || null,
     };
   },
 

@@ -208,8 +208,8 @@ class SeoService {
           const p = pRows[0];
           row = await this._findSeoRow([`prd-${p.id}`, String(p.id), p.url_slug || ''].filter(Boolean), cleanOrg);
           const resolvedPdtImg =
-            firstJsonImg(p.primary_img) ||
             firstJsonImg(p.variant_img) ||
+            firstJsonImg(p.primary_img) ||
             firstJsonImg(p.pdt_imgs) ||
             firstJsonImg(p.variant_imgs) ||
             DEFAULT_FALLBACK_SEO.ogImage;

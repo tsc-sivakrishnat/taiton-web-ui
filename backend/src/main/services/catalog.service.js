@@ -156,6 +156,47 @@ function normalizeKitsList(raw) {
     .filter((k) => k && k.kitName);
 }
 
+function normalizeFeaturesDetailed(raw) {
+  const parsed = safeJsonParse(raw, null);
+  const features = normalizeFeaturesList(raw);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const t = String(parsed.type || '').toLowerCase();
+    if (t === 'table' && parsed.data) {
+      const headers = Array.isArray(parsed.data.headers) ? parsed.data.headers : [];
+      const rowHeaders = Array.isArray(parsed.data.rowHeaders) ? parsed.data.rowHeaders : [];
+      const rows = Array.isArray(parsed.data.rows) ? parsed.data.rows : [];
+      const rowHeaderLabel = String(parsed.data.rowHeaderLabel || parsed.rowHeaderLabel || '').trim();
+      const hasRowHdrs = Boolean(rowHeaderLabel) || rowHeaders.some((r) => String(r || '').trim());
+      const hasColHdrs = headers.some((h) => String(h || '').trim());
+      const rawPos = parsed.headerPos || 'top';
+      const resolvedPos =
+        rawPos === 'left' || rawPos === 'both'
+          ? rawPos
+          : (hasRowHdrs ? (hasColHdrs ? 'both' : 'left') : 'top');
+      return {
+        features,
+        featureType: 'table',
+        featureHeaderPos: resolvedPos,
+        featuresData: { headers, rowHeaders, rowHeaderLabel, rows },
+      };
+    }
+    if (t === 'key_values' && Array.isArray(parsed.data)) {
+      return {
+        features,
+        featureType: 'key_values',
+        featureHeaderPos: 'top',
+        featuresData: parsed.data,
+      };
+    }
+  }
+  return {
+    features,
+    featureType: 'points',
+    featureHeaderPos: 'top',
+    featuresData: features,
+  };
+}
+
 function normalizeSpecsDetailed(raw) {
   const parsed = safeJsonParse(raw, []);
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -171,11 +212,21 @@ function normalizeSpecsDetailed(raw) {
       };
     }
     if (rawType === 'table' && parsed.data && Array.isArray(parsed.data.rows)) {
+      const headers = Array.isArray(parsed.data.headers) ? parsed.data.headers : [];
+      const rowHeaders = Array.isArray(parsed.data.rowHeaders) ? parsed.data.rowHeaders : [];
+      const rowHeaderLabel = String(parsed.data.rowHeaderLabel || parsed.rowHeaderLabel || '').trim();
+      const hasRowHdrs = Boolean(rowHeaderLabel) || rowHeaders.some((r) => String(r || '').trim());
+      const hasColHdrs = headers.some((h) => String(h || '').trim());
+      const rawPos = parsed.headerPos || 'top';
+      const resolvedPos =
+        rawPos === 'left' || rawPos === 'both'
+          ? rawPos
+          : (hasRowHdrs ? (hasColHdrs ? 'both' : 'left') : 'top');
       return {
         specType: 'table',
         specs: normalizeSpecsList(parsed),
-        specsData: parsed.data,
-        specHeaderPos: parsed.headerPos || 'top',
+        specsData: { ...parsed.data, rowHeaderLabel },
+        specHeaderPos: resolvedPos,
       };
     }
     if (Array.isArray(parsed.data)) {
@@ -193,6 +244,98 @@ function normalizeSpecsDetailed(raw) {
     specs: kv,
     specsData: kv,
   };
+}
+
+function normalizeAddlSectionDetailed(raw) {
+  const parsed = safeJsonParse(raw, null);
+  const usp = normalizeFeaturesList(raw);
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const addlTitle = String(parsed.title || '').trim() || 'USP';
+    const rawType = String(parsed.type || 'points').toLowerCase();
+    if (rawType === 'table' && parsed.data) {
+      const headers = Array.isArray(parsed.data.headers) ? parsed.data.headers : [];
+      const rowHeaders = Array.isArray(parsed.data.rowHeaders) ? parsed.data.rowHeaders : [];
+      const rows = Array.isArray(parsed.data.rows) ? parsed.data.rows : [];
+      const rowHeaderLabel = String(parsed.data.rowHeaderLabel || parsed.rowHeaderLabel || '').trim();
+      const hasRowHdrs = Boolean(rowHeaderLabel) || rowHeaders.some((r) => String(r || '').trim());
+      const hasColHdrs = headers.some((h) => String(h || '').trim());
+      const rawPos = parsed.headerPos || 'top';
+      const resolvedPos =
+        rawPos === 'left' || rawPos === 'both'
+          ? rawPos
+          : (hasRowHdrs ? (hasColHdrs ? 'both' : 'left') : 'top');
+      return {
+        addlTitle,
+        addlType: 'table',
+        addlHeaderPos: resolvedPos,
+        addlData: { headers, rowHeaders, rowHeaderLabel, rows },
+        usp,
+      };
+    }
+    if (rawType === 'key_values' && Array.isArray(parsed.data)) {
+      return {
+        addlTitle,
+        addlType: 'key_values',
+        addlHeaderPos: 'top',
+        addlData: parsed.data,
+        usp,
+      };
+    }
+    if (Array.isArray(parsed.data)) {
+      const points = parsed.data
+        .map((item) => (typeof item === 'string' ? item.trim() : String(item?.value || item?.label || item?.key || '').trim()))
+        .filter(Boolean);
+      return {
+        addlTitle,
+        addlType: 'points',
+        addlHeaderPos: 'top',
+        addlData: points,
+        usp,
+      };
+    }
+  }
+  return {
+    addlTitle: 'USP',
+    addlType: 'points',
+    addlHeaderPos: 'top',
+    addlData: usp,
+    usp,
+  };
+}
+
+function extractFirstImgUrl(val) {
+  if (!val) return '';
+  if (Array.isArray(val)) {
+    const found = val.find((x) => typeof x === 'string' && x.trim() && x.trim() !== '[]');
+    return found ? found.trim() : '';
+  }
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s || s === '[]' || s === 'null' || s === 'undefined') return '';
+    if (s.startsWith('[') || s.startsWith('"')) {
+      try {
+        return extractFirstImgUrl(JSON.parse(s));
+      } catch {
+        return s;
+      }
+    }
+    return s;
+  }
+  return '';
+}
+
+function resolveAlignedProductImage({ variant, productImage, commonImages = [], fallbackVariants = [] } = {}) {
+  // 1. Variant default image
+  const varDefaultImg = extractFirstImgUrl(variant?.image) || extractFirstImgUrl(fallbackVariants.find((v) => extractFirstImgUrl(v?.image))?.image);
+  if (varDefaultImg) return varDefaultImg;
+  // 2. Product default image
+  const prodDefaultImg = extractFirstImgUrl(productImage);
+  if (prodDefaultImg) return prodDefaultImg;
+  // 3. Common images (in product)
+  const commonImg = extractFirstImgUrl(commonImages);
+  if (commonImg) return commonImg;
+  // 4. Variant additional images
+  return extractFirstImgUrl(variant?.imgs) || extractFirstImgUrl(fallbackVariants.find((v) => extractFirstImgUrl(v?.imgs))?.imgs) || '';
 }
 
 function resolveProductColorsFromCommons(p, colorMap = {}) {
@@ -433,17 +576,15 @@ class CatalogService {
               [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defaultColKey)
             )
           : formattedVariants[0];
-        const defaultVariantImg =
-          defaultVariant?.image ||
-          (Array.isArray(defaultVariant?.imgs) && defaultVariant.imgs[0]) ||
-          '';
-        const firstVariantImg =
-          defaultVariantImg ||
-          formattedVariants.find((v) => v.image)?.image ||
-          formattedVariants.find((v) => Array.isArray(v.imgs) && v.imgs.length > 0)?.imgs?.[0] ||
-          '';
         const parsedPdtImgs = safeJsonParse(p.pdt_imgs, []);
-        const firstPdtImg = Array.isArray(parsedPdtImgs) ? (parsedPdtImgs[0] || '') : '';
+        const commonImages = Array.isArray(parsedPdtImgs) ? parsedPdtImgs.filter(Boolean) : [];
+        const defaultImage = extractFirstImgUrl(p.image);
+        const resolvedImg = resolveAlignedProductImage({
+          variant: defaultVariant,
+          productImage: defaultImage,
+          commonImages,
+          fallbackVariants: formattedVariants,
+        });
         return {
           id: p.id,
           code: p.code || String(p.id),
@@ -461,8 +602,10 @@ class CatalogService {
           category: p.category_name || '',
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
-          image: defaultVariantImg || p.image || firstVariantImg || firstPdtImg || '',
-          images: Array.isArray(parsedPdtImgs) ? parsedPdtImgs.filter(Boolean) : [],
+          defaultImage,
+          commonImages,
+          image: resolvedImg,
+          images: Array.from(new Set([defaultImage, ...commonImages].filter(Boolean))),
           price: formatPriceString(p.price),
           description: p.description || '',
           features,
@@ -494,7 +637,8 @@ class CatalogService {
         catalogQueries.getProductVariants(p.id),
         catalogQueries.getCommonsColorMap(orgCode),
       ]);
-      const features = normalizeFeaturesList(p.features);
+      const featuresDetailed = normalizeFeaturesDetailed(p.features);
+      const features = featuresDetailed.features;
       const specsDetailed = normalizeSpecsDetailed(p.specs);
       const specs = specsDetailed.specs;
       const additionalImages = safeJsonParse(p.pdt_imgs, []);
@@ -502,24 +646,32 @@ class CatalogService {
       const kits = normalizeKitsList(p.kits);
       const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
       const addlFeatures = safeJsonParse(p.addl_features, null);
-      const uspList = normalizeFeaturesList(addlFeatures || p.addl_features);
+      const addlDetailed = normalizeAddlSectionDetailed(addlFeatures || p.addl_features);
+      const uspList = addlDetailed.usp;
 
-      const images = [];
       const parsedPrimary = safeJsonParse(p.image, null);
-      if (Array.isArray(parsedPrimary)) {
-        for (const img of parsedPrimary) {
-          if (img && !images.includes(img)) images.push(img);
-        }
-      } else if (p.image) {
-        images.push(p.image);
-      }
-      if (Array.isArray(additionalImages)) {
-        for (const img of additionalImages) {
-          if (img && !images.includes(img)) images.push(img);
-        }
-      }
+      const defaultImage = extractFirstImgUrl(Array.isArray(parsedPrimary) ? parsedPrimary : p.image);
+      const commonImages = Array.isArray(additionalImages)
+        ? additionalImages.filter((u) => typeof u === 'string' && u.trim())
+        : [];
+      const images = Array.from(new Set([
+        ...(Array.isArray(parsedPrimary) ? parsedPrimary : (defaultImage ? [defaultImage] : [])),
+        ...commonImages,
+      ].filter(Boolean)));
 
       const finalVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+      const defaultColKey = String(resolvedColor.defaultColour || '').trim().toLowerCase();
+      const defaultVar = defaultColKey
+        ? finalVariants.find((v) =>
+            [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defaultColKey)
+          )
+        : finalVariants[0];
+      const resolvedPrimaryImg = resolveAlignedProductImage({
+        variant: defaultVar,
+        productImage: defaultImage,
+        commonImages,
+        fallbackVariants: finalVariants,
+      });
 
       return {
         success: true,
@@ -540,20 +692,30 @@ class CatalogService {
           rootCategoryId: p.root_category_id || p.category_id,
           subcategoryId: p.subcategory_id || null,
           subSubcategoryId: p.sub_subcategory_id || null,
+          catalogId: p.catalog_id || null,
           subId: p.sub_id || p.subcategory_id || null,
           category: p.category_name || '',
           subcategory: p.subcategory_name || '',
           subSubcategory: p.sub_subcategory_name || '',
           description: p.description || '',
           price: formatPriceString(p.price),
+          defaultImage,
+          commonImages,
           images,
-          image: images[0] || finalVariants[0]?.image || finalVariants[0]?.imgs?.[0] || '',
+          image: resolvedPrimaryImg,
           features,
+          featureType: featuresDetailed.featureType,
+          featuresData: featuresDetailed.featuresData,
+          featureHeaderPos: featuresDetailed.featureHeaderPos || 'top',
           specifications: specs,
           specType: specsDetailed.specType,
           specsData: specsDetailed.specsData,
           specHeaderPos: specsDetailed.specHeaderPos || 'top',
           addlFeatures,
+          addlTitle: addlDetailed.addlTitle,
+          addlType: addlDetailed.addlType,
+          addlHeaderPos: addlDetailed.addlHeaderPos,
+          addlData: addlDetailed.addlData,
           acces: p.acces || '',
           relatedPdts: p.related_pdts || '',
           usp: uspList,

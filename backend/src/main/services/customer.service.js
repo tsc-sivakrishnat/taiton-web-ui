@@ -152,13 +152,13 @@ class CustomerService {
   async getCart(customerId) {
     const [rows] = await pool.query(queries.getCartItems, [customerId]);
     return rows.map((r) => {
-      const resolvedVariantImg = this.resolveFirstImage(r.variant_image, r.variant_imgs);
+      const varDefaultImg = this.resolveFirstImage(r.variant_image, r.fallback_variant_image);
       const resolvedProductImg = this.resolveFirstImage(
+        varDefaultImg,
         r.product_image,
-        resolvedVariantImg,
-        r.fallback_variant_image,
-        r.fallback_variant_imgs,
-        r.pdt_imgs
+        r.pdt_imgs,
+        r.variant_imgs,
+        r.fallback_variant_imgs
       );
       return {
         id: r.id,
@@ -179,7 +179,7 @@ class CustomerService {
               name: r.variant_name,
               color: r.variant_color,
               price: r.variant_price,
-              image: resolvedVariantImg || resolvedProductImg,
+              image: this.resolveFirstImage(r.variant_image, r.product_image, r.pdt_imgs, r.variant_imgs) || resolvedProductImg,
             }
           : null,
       };
@@ -233,13 +233,13 @@ class CustomerService {
   async getWishlist(customerId) {
     const [rows] = await pool.query(queries.getWishlistItems, [customerId]);
     return rows.map((r) => {
-      const resolvedVariantImg = this.resolveFirstImage(r.variant_image, r.variant_imgs);
+      const varDefaultImg = this.resolveFirstImage(r.variant_image, r.fallback_variant_image);
       const resolvedProductImg = this.resolveFirstImage(
-        resolvedVariantImg,
+        varDefaultImg,
         r.product_image,
-        r.fallback_variant_image,
-        r.fallback_variant_imgs,
-        r.pdt_imgs
+        r.pdt_imgs,
+        r.variant_imgs,
+        r.fallback_variant_imgs
       );
       return {
         id: r.id,
@@ -266,7 +266,7 @@ class CustomerService {
               name: r.variant_name,
               color: r.variant_color,
               price: r.variant_price,
-              image: resolvedVariantImg || resolvedProductImg,
+              image: this.resolveFirstImage(r.variant_image, r.product_image, r.pdt_imgs, r.variant_imgs) || resolvedProductImg,
             }
           : null,
       };
@@ -364,21 +364,25 @@ class CustomerService {
           )
         : pdtVariants[0];
 
-      const defaultVariantImg = defaultVariant
-        ? this.resolveFirstImage(defaultVariant.primary_img, defaultVariant.imgs)
+      const defaultVariantDefaultImg = defaultVariant
+        ? this.resolveFirstImage(defaultVariant.primary_img)
         : '';
 
-      let firstVariantImg = '';
+      let firstVariantDefaultImg = '';
+      let firstVariantExtraImg = '';
       for (const v of pdtVariants) {
-        firstVariantImg = this.resolveFirstImage(v.primary_img, v.imgs);
-        if (firstVariantImg) break;
+        if (!firstVariantDefaultImg) firstVariantDefaultImg = this.resolveFirstImage(v.primary_img);
+        if (!firstVariantExtraImg) firstVariantExtraImg = this.resolveFirstImage(v.imgs);
+        if (firstVariantDefaultImg && firstVariantExtraImg) break;
       }
 
+      const defaultVariantExtraImg = defaultVariant ? this.resolveFirstImage(defaultVariant.imgs) : '';
+
       const resolvedImg = this.resolveFirstImage(
-        defaultVariantImg,
+        defaultVariantDefaultImg || firstVariantDefaultImg,
         r.product_image,
-        firstVariantImg,
-        r.pdt_imgs
+        r.pdt_imgs,
+        defaultVariantExtraImg || firstVariantExtraImg
       );
 
       const formattedVariants = pdtVariants.map((v) => {
@@ -392,7 +396,7 @@ class CustomerService {
           color: colName,
           colorCode: colMeta?.hexCode || '',
           colorImage: colMeta?.colorImage || '',
-          image: this.resolveFirstImage(v.primary_img, v.imgs),
+          image: this.resolveFirstImage(v.primary_img, r.product_image, r.pdt_imgs, v.imgs),
         };
       });
 
@@ -559,10 +563,10 @@ class CustomerService {
           const byCode = new Map();
           for (const ir of imgRows) {
             const img = this.resolveFirstImage(
-              ir.product_image,
               ir.fallback_variant_image,
-              ir.fallback_variant_imgs,
-              ir.pdt_imgs
+              ir.product_image,
+              ir.pdt_imgs,
+              ir.fallback_variant_imgs
             );
             if (img) {
               byId.set(Number(ir.id), img);

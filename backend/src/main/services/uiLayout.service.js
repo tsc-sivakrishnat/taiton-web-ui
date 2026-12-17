@@ -117,6 +117,14 @@ class UiLayoutService {
             for (const v of variantRows || []) {
               const pid = Number(v.pdt_id);
               const meta = colorMap[String(v.colour || v.name || '').trim().toLowerCase()] || {};
+              let parsedImgs = [];
+              if (Array.isArray(v.imgs)) parsedImgs = v.imgs.filter(Boolean);
+              else if (typeof v.imgs === 'string' && v.imgs.trim()) {
+                try {
+                  const arr = JSON.parse(v.imgs);
+                  if (Array.isArray(arr)) parsedImgs = arr.filter(Boolean);
+                } catch { /* ignore */ }
+              }
               if (!variantsByPdtId.has(pid)) variantsByPdtId.set(pid, []);
               variantsByPdtId.get(pid).push({
                 id: v.id,
@@ -127,27 +135,21 @@ class UiLayoutService {
                 hexCode: v.hex_code || v.hexCode || meta.hexCode || '',
                 colorImage: meta.colorImage || '',
                 image: v.image || '',
+                imgs: parsedImgs,
               });
             }
-            const extractFirstImg = (primaryImg, pdtImgs, variantImg) => {
-              if (primaryImg && typeof primaryImg === 'string' && primaryImg.trim()) {
-                const s = primaryImg.trim();
+            const extractFirstImg = (val) => {
+              if (!val) return '';
+              if (Array.isArray(val)) return String(val.find(Boolean) || '').trim();
+              if (typeof val === 'string' && val.trim()) {
+                const s = val.trim();
                 if (s.startsWith('[')) {
                   try {
                     const arr = JSON.parse(s);
-                    if (Array.isArray(arr) && arr[0]) return String(arr[0]);
+                    if (Array.isArray(arr) && arr[0]) return String(arr[0]).trim();
                   } catch { /* ignore */ }
                 }
                 return s;
-              }
-              if (variantImg && typeof variantImg === 'string' && variantImg.trim()) {
-                return variantImg.trim();
-              }
-              if (pdtImgs) {
-                try {
-                  const arr = typeof pdtImgs === 'string' ? JSON.parse(pdtImgs) : pdtImgs;
-                  if (Array.isArray(arr) && arr[0]) return String(arr[0]);
-                } catch { /* ignore */ }
               }
               return '';
             };
@@ -163,8 +165,12 @@ class UiLayoutService {
                         [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defColKey)
                       )
                     : pVariants[0];
-                  const variantFallbackImg = defVar?.image || pVariants.find((v) => v.image)?.image || found.variant_img || '';
-                  const imgVal = variantFallbackImg || extractFirstImg(found.primary_img, found.pdt_imgs, variantFallbackImg);
+                  // Alignment order: 1. Variant default -> 2. Product default -> 3. Common images -> 4. Variant additional
+                  const varDefaultImg = defVar?.image || pVariants.find((v) => v.image)?.image || found.variant_img || '';
+                  const prodDefaultImg = extractFirstImg(found.primary_img);
+                  const prodCommonImg = extractFirstImg(found.pdt_imgs);
+                  const varExtraImg = extractFirstImg(defVar?.imgs) || extractFirstImg(pVariants.find((v) => Array.isArray(v.imgs) && v.imgs.length > 0)?.imgs);
+                  const imgVal = varDefaultImg || prodDefaultImg || prodCommonImg || varExtraImg || '';
                   return {
                     id: found.id,
                     pdt_code: found.pdt_code || '',
