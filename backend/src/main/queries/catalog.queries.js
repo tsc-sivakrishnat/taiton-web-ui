@@ -323,6 +323,7 @@ const catalogQueries = {
   async ensureCatalogColumns() {
     if (this._catalogMetaColsChecked) return;
     const cols = [
+      ['orientation', "VARCHAR(20) NOT NULL DEFAULT 'portrait'"],
       ['edition', 'VARCHAR(120) NULL'],
       ['page_count', 'VARCHAR(120) NULL'],
       ['updated_badge', 'VARCHAR(120) NULL'],
@@ -346,7 +347,7 @@ const catalogQueries = {
     await this.ensureCatalogColumns();
     const org = orgClause('org_code', orgCode);
     let sql = `
-      SELECT id, org_code, name AS title, category, edition, page_count, updated_badge,
+      SELECT id, org_code, name AS title, category, orientation, edition, page_count, updated_badge,
              file_url AS downloadUrl, file_url, file_url_priced, file_url_priced AS downloadUrlPriced,
              thumbnail_img AS image, publish_year, product_page_thumbnail,
              page_name, image_1, image_2, page_groups, status, synced_at
@@ -605,6 +606,74 @@ const catalogQueries = {
         return computedSlug === needle;
       }) || null
     );
+  },
+
+  /**
+   * Get all live visible website notifications for storefront header bell dropdown
+   */
+  async getWebNotifications(orgCode = config.orgCode) {
+    try {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS tb_web_notifications (
+          id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+          org_code varchar(50) NOT NULL DEFAULT 'taiton',
+          title varchar(255) NOT NULL,
+          description text DEFAULT NULL,
+          link varchar(1000) DEFAULT NULL,
+          image_url varchar(1000) DEFAULT NULL,
+          view enum('view','hide') NOT NULL DEFAULT 'view',
+          status varchar(50) NOT NULL DEFAULT 'live',
+          sort_order int(11) NOT NULL DEFAULT 0,
+          content_version int(11) NOT NULL DEFAULT 1,
+          created_by bigint(20) unsigned DEFAULT 0,
+          created_by_name varchar(160) DEFAULT NULL,
+          created_at timestamp NOT NULL DEFAULT current_timestamp(),
+          updated_at timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+          PRIMARY KEY (id),
+          KEY ix_web_notif_org_status (org_code, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+      `);
+      const [notifCols] = await pool.query('SHOW COLUMNS FROM `tb_web_notifications`');
+      const notifSet = new Set((notifCols || []).map((r) => String(r.Field || '').toLowerCase()));
+      for (const [colName, colDef] of [
+        ['org_code', "varchar(50) NOT NULL DEFAULT 'taiton'"],
+        ['title', 'varchar(255) NOT NULL'],
+        ['description', 'text DEFAULT NULL'],
+        ['link', 'varchar(1000) DEFAULT NULL'],
+        ['image_url', 'varchar(1000) DEFAULT NULL'],
+        ['view', "enum('view','hide') NOT NULL DEFAULT 'view'"],
+        ['status', "varchar(50) NOT NULL DEFAULT 'live'"],
+        ['sort_order', 'int(11) NOT NULL DEFAULT 0'],
+        ['content_version', 'int(11) NOT NULL DEFAULT 1'],
+        ['created_by', 'bigint(20) unsigned DEFAULT 0'],
+        ['created_by_name', 'varchar(160) DEFAULT NULL'],
+        ['created_at', 'timestamp NOT NULL DEFAULT current_timestamp()'],
+        ['updated_at', 'timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp()'],
+      ]) {
+        if (!notifSet.has(colName.toLowerCase())) {
+          await pool.query(`ALTER TABLE \`tb_web_notifications\` ADD COLUMN \`${colName}\` ${colDef}`);
+        }
+      }
+    } catch (_) {}
+    try {
+      await pool.query(
+        `UPDATE tb_web_notifications
+         SET status = 'inactive'
+         WHERE status = 'live'
+           AND COALESCE(updated_at, created_at) < DATE_SUB(NOW(), INTERVAL 7 DAY)`
+      );
+    } catch (_) {}
+    const org = orgClause('org_code', orgCode);
+    const [rows] = await pool.query(
+      `SELECT id, org_code, title, description, link, image_url, sort_order, created_at, updated_at
+       FROM tb_web_notifications
+       WHERE status = 'live' AND (view = 'view' OR view IS NULL)
+         AND COALESCE(updated_at, created_at) >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+         AND ${org.clause}
+       ORDER BY sort_order ASC, id DESC`,
+      org.params
+    );
+    return rows;
   },
 };
 

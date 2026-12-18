@@ -30,6 +30,10 @@ router.get('/blogs/:id', (req, res) => catalogController.getBlogDetail(req, res)
 router.get('/settings', (req, res) => catalogController.getSiteSettings(req, res));
 router.get('/site-settings', (req, res) => catalogController.getSiteSettings(req, res));
 
+// Live website notifications
+router.get('/notifications', (req, res) => catalogController.getWebNotifications(req, res));
+router.get('/web-notifications', (req, res) => catalogController.getWebNotifications(req, res));
+
 // Explore Spaces
 router.get('/spaces', (req, res) => catalogController.getSpaces(req, res));
 router.get('/spaces/:id', (req, res) => catalogController.getSpaceById(req, res));

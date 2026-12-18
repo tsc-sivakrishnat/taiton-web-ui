@@ -208,6 +208,18 @@ class CatalogController {
     }
   }
 
+  // GET /api/notifications & /api/web-notifications
+  async getWebNotifications(req, res) {
+    try {
+      const orgCode = req.query.org_code || config.orgCode;
+      const result = await catalogService.getWebNotifications(orgCode);
+      return res.status(200).json(result);
+    } catch (error) {
+      logger.error('CatalogController.getWebNotifications error:', error.message);
+      return res.status(500).json({ success: false, message: 'Failed to retrieve notifications', notifications: [] });
+    }
+  }
+
   // GET /api/download?url=...&filename=...
   async downloadFile(req, res) {
     try {

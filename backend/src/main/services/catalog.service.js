@@ -749,12 +749,13 @@ class CatalogService {
         success: true,
         count: rows.length,
         catalogs: rows.map((r) => {
+          const orientation = String(r.orientation || '').trim().toLowerCase() === 'landscape' ? 'landscape' : 'portrait';
           const parsedGroups = parsePageGroups(r.page_groups).filter(
             (g) => g && (g.image1 || g.image_1 || g.image2 || g.image_2)
           );
           const totalSpreadPages = parsedGroups.length > 0
-            ? parsedGroups.length * 2
-            : (r.image_1 || r.image_2 ? 2 : 0);
+            ? parsedGroups.length * (orientation === 'landscape' ? 1 : 2)
+            : (r.image_1 || r.image_2 ? (orientation === 'landscape' ? 1 : 2) : 0);
           const pageLabel = (r.page_count && String(r.page_count).trim())
             ? String(r.page_count).trim()
             : (totalSpreadPages > 0 ? `${totalSpreadPages} Pages` : '');
@@ -772,6 +773,7 @@ class CatalogService {
             title: r.title || '',
             name: r.title || '',
             category: r.category || '',
+            orientation,
             image: r.image || '',
             thumbnail_img: r.image || '',
             downloadUrl: cleanFile,
@@ -929,9 +931,19 @@ class CatalogService {
         .map((s) => s.replace(/^[-•▶*]\s*/, '').trim())
         .filter(Boolean);
 
-    const toList = (val) => {
+    const preserveInlineTags = (text) =>
+      String(text || '')
+        .replace(/<\s*br\s*\/?>/gi, '\n')
+        .replace(/<\/\s*(?:div|p|li|h[1-6]|tr|blockquote)\s*>/gi, '\n')
+        .replace(/<(?!\/?(?:a|b|strong|i|em|u|s|span|mark)\b)[^>]+>/gi, '')
+        .split(/\r?\n/)
+        .map((s) => s.replace(/^[-•▶*]\s*/, '').trim())
+        .filter(Boolean);
+
+    const toList = (val, keepLinks = false) => {
+      const parser = keepLinks ? preserveInlineTags : cleanHtmlLines;
       if (Array.isArray(val)) {
-        return val.flatMap((x) => cleanHtmlLines(x));
+        return val.flatMap((x) => parser(x));
       }
       if (typeof val === 'string') {
         const trimmed = val.trim();
@@ -939,10 +951,10 @@ class CatalogService {
         if (trimmed.startsWith('[')) {
           try {
             const parsed = JSON.parse(trimmed);
-            if (Array.isArray(parsed)) return parsed.flatMap((x) => cleanHtmlLines(x));
+            if (Array.isArray(parsed)) return parsed.flatMap((x) => parser(x));
           } catch (_) { /* fallback to HTML/line split */ }
         }
-        return cleanHtmlLines(trimmed);
+        return parser(trimmed);
       }
       return [];
     };
@@ -962,8 +974,8 @@ class CatalogService {
         salary_range: c.salary_range || '',
         description: c.description || '',
         requirements: c.requirements || '',
-        jobDescriptions: toList(c.description),
-        requiredSkills: toList(c.requirements),
+        jobDescriptions: toList(c.description, true),
+        requiredSkills: toList(c.requirements, true),
         applyLink: c.apply_link || '',
         createdAt: c.created_at || null,
         postedAt: c.created_at || c.synced_at || null,
@@ -1110,6 +1122,27 @@ class CatalogService {
     } catch (e) {
       logger.error('CatalogService.getBlogDetail error:', e.message);
       return { success: false, message: e.message, blog: null };
+    }
+  }
+
+  async getWebNotifications(orgCode = config.orgCode) {
+    try {
+      const rows = await catalogQueries.getWebNotifications(orgCode);
+      const notifications = (rows || []).map((n) => ({
+        id: n.id,
+        title: n.title || '',
+        description: n.description || '',
+        link: n.link || '',
+        image_url: n.image_url || '',
+        imageUrl: n.image_url || '',
+        sort_order: Number(n.sort_order) || 0,
+        created_at: n.created_at || null,
+        updated_at: n.updated_at || null,
+      }));
+      return { success: true, count: notifications.length, notifications };
+    } catch (e) {
+      logger.error('CatalogService.getWebNotifications error:', e.message);
+      return { success: false, message: e.message, count: 0, notifications: [] };
     }
   }
 }
