@@ -58,10 +58,39 @@ const uiLayoutQueries = {
     return 23;
   },
 
+  async ensureUiLayoutKeys() {
+    if (this._uiKeysChecked) return;
+    const specs = [
+      ['tb_ui_components', 'synced_at DESC'],
+      ['tb_ui_templates', 'synced_at DESC'],
+      ['tb_ui_page_components', "(status = 'live') DESC, synced_at DESC"],
+      ['tb_ui_component_content', "synced_at DESC, (status = 'live') DESC"],
+    ];
+    try {
+      for (const [tableName, orderExpr] of specs) {
+        const [idx] = await pool.query(`SHOW INDEX FROM \`${tableName}\``);
+        if (Array.isArray(idx) && idx.some((i) => i.Key_name === 'PRIMARY')) continue;
+        const tmp = `__dedup_${tableName}`;
+        await pool.query(`DROP TABLE IF EXISTS \`${tmp}\``);
+        await pool.query(`CREATE TABLE \`${tmp}\` LIKE \`${tableName}\``);
+        await pool.query(`ALTER TABLE \`${tmp}\` ADD PRIMARY KEY (id)`);
+        await pool.query(`INSERT IGNORE INTO \`${tmp}\` SELECT * FROM \`${tableName}\` ORDER BY ${orderExpr}`);
+        await pool.query(`TRUNCATE TABLE \`${tableName}\``);
+        await pool.query(`ALTER TABLE \`${tableName}\` MODIFY COLUMN id BIGINT(20) UNSIGNED NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (id)`);
+        await pool.query(`INSERT INTO \`${tableName}\` SELECT * FROM \`${tmp}\``);
+        await pool.query(`DROP TABLE \`${tmp}\``);
+      }
+      this._uiKeysChecked = true;
+    } catch (_) {
+      this._uiKeysChecked = true;
+    }
+  },
+
   /**
    * Retrieve published component configurations for a page (Public Web UI)
    */
   async getPublishedPageConfig(orgCode, pageRouteId) {
+    await this.ensureUiLayoutKeys();
     const [rows] = await pool.query(
       `SELECT 
          c.id as component_id,

@@ -484,6 +484,7 @@ const catalogQueries = {
       ['experience', 'VARCHAR(160) NULL'],
       ['qualification', 'VARCHAR(255) NULL'],
       ['salary_range', 'VARCHAR(160) NULL'],
+      ['view', "VARCHAR(20) NOT NULL DEFAULT 'view'"],
       ['created_at', 'TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP'],
     ];
     let allOk = true;
@@ -513,6 +514,7 @@ const catalogQueries = {
               description, requirements, apply_link, status, created_at, synced_at
        FROM tb_web_careers
        WHERE status = 'live'
+         AND (view IS NULL OR view != 'hide')
          AND ${org.clause}
        ORDER BY id DESC`,
       org.params
@@ -536,10 +538,26 @@ const catalogQueries = {
     }
   },
 
+  async ensureBlogsColumns() {
+    if (this._blogsColsChecked) return;
+    let allOk = true;
+    try {
+      const [existing] = await pool.query('SHOW COLUMNS FROM `tb_web_blogs`');
+      const existingSet = new Set((existing || []).map((r) => String(r.Field || '').toLowerCase()));
+      if (!existingSet.has('view')) {
+        await pool.query("ALTER TABLE `tb_web_blogs` ADD COLUMN `view` VARCHAR(20) NOT NULL DEFAULT 'view'");
+      }
+    } catch (_) {
+      allOk = false;
+    }
+    if (allOk) this._blogsColsChecked = true;
+  },
+
   /**
    * Get live blog articles from tb_web_blogs + tb_web_blog_content
    */
   async getBlogs(orgCode = config.orgCode, { category = null, search = null } = {}) {
+    await this.ensureBlogsColumns();
     const orgB = orgClause('b.org_code', orgCode);
     let sql = `
       SELECT b.id, b.org_code, b.highlighter, b.title, b.description, b.written_by,
@@ -548,6 +566,7 @@ const catalogQueries = {
       FROM tb_web_blogs b
       LEFT JOIN tb_web_blog_content bc ON b.id = bc.blog_id
       WHERE b.status = 'live'
+        AND (b.view IS NULL OR b.view != 'hide')
         AND ${orgB.clause}
     `;
     const params = [...orgB.params];
@@ -569,6 +588,7 @@ const catalogQueries = {
    * Get single live blog detail by numeric ID or url_slug
    */
   async getBlogByIdOrSlug(idOrSlug, orgCode = config.orgCode) {
+    await this.ensureBlogsColumns();
     const clean = String(idOrSlug || '').trim();
     if (!clean) return null;
     const isNum = /^\d+$/.test(clean);
@@ -580,6 +600,7 @@ const catalogQueries = {
       FROM tb_web_blogs b
       LEFT JOIN tb_web_blog_content bc ON b.id = bc.blog_id
       WHERE b.status = 'live'
+        AND (b.view IS NULL OR b.view != 'hide')
         AND ${orgB.clause}
     `;
     if (isNum) {
