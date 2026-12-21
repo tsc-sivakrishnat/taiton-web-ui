@@ -325,17 +325,16 @@ function extractFirstImgUrl(val) {
 }
 
 function resolveAlignedProductImage({ variant, productImage, commonImages = [], fallbackVariants = [] } = {}) {
-  // 1. Variant default image
+  // 1. Variant default image or variant additional images (if variant image exists, do not fall back to product main image)
   const varDefaultImg = extractFirstImgUrl(variant?.image) || extractFirstImgUrl(fallbackVariants.find((v) => extractFirstImgUrl(v?.image))?.image);
   if (varDefaultImg) return varDefaultImg;
+  const varExtraImg = extractFirstImgUrl(variant?.imgs) || extractFirstImgUrl(fallbackVariants.find((v) => extractFirstImgUrl(v?.imgs))?.imgs);
+  if (varExtraImg) return varExtraImg;
   // 2. Product default image
   const prodDefaultImg = extractFirstImgUrl(productImage);
   if (prodDefaultImg) return prodDefaultImg;
   // 3. Common images (in product)
-  const commonImg = extractFirstImgUrl(commonImages);
-  if (commonImg) return commonImg;
-  // 4. Variant additional images
-  return extractFirstImgUrl(variant?.imgs) || extractFirstImgUrl(fallbackVariants.find((v) => extractFirstImgUrl(v?.imgs))?.imgs) || '';
+  return extractFirstImgUrl(commonImages) || '';
 }
 
 function resolveProductColorsFromCommons(p, colorMap = {}) {
