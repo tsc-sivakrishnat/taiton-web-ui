@@ -199,8 +199,10 @@ class SeoService {
            FROM tb_pdt_products p
            LEFT JOIN tb_pdt_product_info info ON info.pdt_id = p.id
            WHERE (p.pdt_code = ? OR p.id = ? OR LOWER(p.url_slug) = LOWER(?)
-                  OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) LIMIT 1))
+                  OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) AND (v2.status IS NULL OR LOWER(TRIM(v2.status)) NOT IN ('inactive', 'deleted', 'archived')) LIMIT 1))
              AND ${this._orgFilterSql('p.org_code')}
+             AND LOWER(TRIM(COALESCE(p.status, ''))) NOT IN ('inactive', 'deleted', 'archived')
+           ORDER BY (CASE WHEN LOWER(TRIM(COALESCE(p.status, ''))) = 'live' THEN 0 ELSE 1 END) ASC, p.id DESC
            LIMIT 1`,
           [pdtKey, isNum ? Number(pdtKey) : -1, pdtKey, pdtKey, cleanOrg]
         );
