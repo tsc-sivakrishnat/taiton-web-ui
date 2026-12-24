@@ -141,7 +141,9 @@ if (clientDist) {
         orgCode: config.orgCode,
         origin,
       });
-      const renderedHtml = seoService.injectMetaIntoHtml(baseHtml, seo);
+      const ua = String(req.get('user-agent') || '');
+      const isBotCrawler = /bot|crawl|spider|slurp|google|bing|yandex|baidu|duckduck|whatsapp|facebook|twitter|linkedin|slack|discord|telegram|applebot|pinterest|curl|wget|lighthouse/i.test(ua);
+      const renderedHtml = seoService.injectMetaIntoHtml(baseHtml, seo, { includeBodyFallback: isBotCrawler });
       res.type('html').send(renderedHtml);
     } catch (e) {
       logger.warn('SSR SEO HTML fallback error:', e.message);

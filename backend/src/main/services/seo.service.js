@@ -372,7 +372,7 @@ class SeoService {
     };
   }
 
-  injectMetaIntoHtml(html, seo) {
+  injectMetaIntoHtml(html, seo, { includeBodyFallback = false } = {}) {
     if (!html || !seo) return html;
     const safeTitle = escapeHtml(seo.title);
     const safeDesc = escapeHtml(seo.description);
@@ -434,9 +434,11 @@ class SeoService {
 
     updated = updated.replace(/<\/head>/i, `  ${seoTags}\n</head>`);
 
-    const safeBodyKw = seo.keywords ? `<p style="font-size:13px;color:#475569;margin-top:8px;">${safeKeywords}</p>` : '';
-    const ssrFallbackHtml = `<div id="root"><main style="max-width:960px;margin:48px auto;padding:24px;font-family:Inter,sans-serif;color:#0f172a;"><h1>${safeTitle}</h1><p style="font-size:15px;line-height:1.6;color:#334155;">${safeDesc}</p>${safeBodyKw}<nav aria-label="Primary sections" style="margin-top:16px;display:flex;gap:14px;flex-wrap:wrap;font-size:14px;"><a href="/">Home</a><a href="/products">Products</a><a href="/catalogues">Catalogues</a><a href="/about">About Us</a><a href="/blogs">Blogs</a><a href="/contact-us">Contact Us</a></nav></main></div>`;
-    updated = updated.replace(/<div\s+id=["']root["']\s*><\/div>/i, ssrFallbackHtml);
+    if (includeBodyFallback) {
+      const safeBodyKw = seo.keywords ? `<p style="font-size:13px;color:#475569;margin-top:8px;">${safeKeywords}</p>` : '';
+      const ssrFallbackHtml = `<div id="root"><main style="max-width:960px;margin:48px auto;padding:24px;font-family:Inter,sans-serif;color:#0f172a;"><h1>${safeTitle}</h1><p style="font-size:15px;line-height:1.6;color:#334155;">${safeDesc}</p>${safeBodyKw}<nav aria-label="Primary sections" style="margin-top:16px;display:flex;gap:14px;flex-wrap:wrap;font-size:14px;"><a href="/">Home</a><a href="/products">Products</a><a href="/catalogues">Catalogues</a><a href="/about">About Us</a><a href="/blogs">Blogs</a><a href="/contact-us">Contact Us</a></nav></main></div>`;
+      updated = updated.replace(/<div\s+id=["']root["']\s*><\/div>/i, ssrFallbackHtml);
+    }
     return updated;
   }
 
