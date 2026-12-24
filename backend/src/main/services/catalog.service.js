@@ -1058,6 +1058,7 @@ class CatalogService {
 
     const category = parsed.blog_category || b.highlighter || 'Architectural Insights';
     const subCategory = parsed.sub_category || parsed.subCategory || '';
+    const subSubCategory = parsed.sub_sub_category || parsed.subSubCategory || '';
     const mainImage = b.primary_image || parsed.featured_image || parsed.main_image || parsed.primary_image || '';
     const blogInfo = parsed.blog_content || parsed.blog_info || (!b.post_content?.trim().startsWith('{') ? b.post_content : '') || '';
 
@@ -1067,6 +1068,8 @@ class CatalogService {
       category,
       subCategory,
       sub_category: subCategory,
+      subSubCategory,
+      sub_sub_category: subSubCategory,
       location: parsed.location || parsed.project_location || b.location || '',
       title: b.title || '',
       urlSlug: parsed.url_slug || fallbackSlug,

@@ -108,25 +108,30 @@ function escapeHtml(str) {
 }
 
 class SeoService {
-  _orgFilterSql(col = 'org_code') {
-    return `LOWER(${col}) = LOWER(?)`;
+  _orgClause(col = 'org_code', orgCode = config.orgCode) {
+    const clean = String(orgCode || 'taiton').trim().toLowerCase();
+    if (!clean || clean === 'tait' || clean === 'taiton' || clean === 'org_taiton' || clean === 'techtrole') {
+      return { clause: `LOWER(${col}) IN ('tait', 'taiton', 'org_taiton')`, params: [] };
+    }
+    return { clause: `LOWER(${col}) = LOWER(?)`, params: [clean] };
   }
 
   async _findSeoRow(candidates, orgCode = config.orgCode) {
     if (!candidates || candidates.length === 0) return null;
     const placeholders = candidates.map(() => '?').join(', ');
+    const org = this._orgClause('org_code', orgCode);
     const [rows] = await pool.query(
       `SELECT id, org_code, route_id, route_ext, title, description, focus_keywords, keywords,
               img, img_alt, related_products, robot, canonical_url, og_title, og_description,
               schema_type, status, view, is_page_seo
        FROM tb_web_seo
        WHERE LOWER(TRIM(route_ext)) IN (${placeholders})
-         AND ${this._orgFilterSql('org_code')}
+         AND ${org.clause}
          AND (status IS NULL OR LOWER(status) IN ('live', 'active'))
          AND (view IS NULL OR LOWER(view) != 'hide')
        ORDER BY is_page_seo DESC, id DESC
        LIMIT 1`,
-      [...candidates.map((c) => String(c).toLowerCase()), orgCode]
+      [...candidates.map((c) => String(c).toLowerCase()), ...org.params]
     );
     return rows.length > 0 ? rows[0] : null;
   }
@@ -179,8 +184,8 @@ class SeoService {
           entityFallback = {
             title: `${b.title} | TAITON Blogs`,
             description: b.description || b.introduction || DEFAULT_FALLBACK_SEO.description,
-            keywords: [b.category, b.subCategory, b.title].filter(Boolean).join(', '),
-            img: b.mainImage || b.eventThumbnail || b.awardCertificateImage || DEFAULT_FALLBACK_SEO.ogImage,
+            keywords: [b.category, b.subCategory, b.subSubCategory, b.title].filter(Boolean).join(', '),
+            img: b.mainImage || b.eventThumbnail || b.awardCertificateImage || '',
             imgAlt: b.imageAltText || b.title,
             ogType: 'article',
             schemaType: 'BlogPosting',
@@ -191,20 +196,27 @@ class SeoService {
         (parsedQuery.code || parsedQuery.slug || parsedQuery.id || parsedQuery.sku || routeSlugArg)
       ) {
         const pdtKey = String(parsedQuery.code || parsedQuery.slug || parsedQuery.id || parsedQuery.sku || routeSlugArg).trim();
+        const colorKey = String(parsedQuery.color || parsedQuery.colour || parsedQuery.variant || '').trim();
         const isNum = /^\d+$/.test(pdtKey);
+        const orgP = this._orgClause('p.org_code', cleanOrg);
         const [pRows] = await pool.query(
           `SELECT p.id, p.product, p.pdt_code, p.url_slug, p.primary_img, info.\`desc\`, info.pdt_imgs,
-                  (SELECT NULLIF(TRIM(v.primary_img), '') FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) AS variant_img,
-                  (SELECT v.imgs FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.imgs IS NOT NULL AND TRIM(v.imgs) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) AS variant_imgs
+                  (SELECT NULLIF(TRIM(v.primary_img), '') FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY (CASE WHEN ? != '' AND (LOWER(TRIM(COALESCE(v.colour, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(v.name, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(v.var_code, ''))) = LOWER(?)) THEN 0 ELSE 1 END) ASC, v.sort_order ASC, v.id ASC LIMIT 1) AS variant_img,
+                  (SELECT v.imgs FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.imgs IS NOT NULL AND TRIM(v.imgs) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY (CASE WHEN ? != '' AND (LOWER(TRIM(COALESCE(v.colour, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(v.name, ''))) = LOWER(?) OR LOWER(TRIM(COALESCE(v.var_code, ''))) = LOWER(?)) THEN 0 ELSE 1 END) ASC, v.sort_order ASC, v.id ASC LIMIT 1) AS variant_imgs
            FROM tb_pdt_products p
            LEFT JOIN tb_pdt_product_info info ON info.pdt_id = p.id
            WHERE (p.pdt_code = ? OR p.id = ? OR LOWER(p.url_slug) = LOWER(?)
                   OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) AND (v2.status IS NULL OR LOWER(TRIM(v2.status)) NOT IN ('inactive', 'deleted', 'archived')) LIMIT 1))
-             AND ${this._orgFilterSql('p.org_code')}
+             AND ${orgP.clause}
              AND LOWER(TRIM(COALESCE(p.status, ''))) NOT IN ('inactive', 'deleted', 'archived')
            ORDER BY (CASE WHEN LOWER(TRIM(COALESCE(p.status, ''))) = 'live' THEN 0 ELSE 1 END) ASC, p.id DESC
            LIMIT 1`,
-          [pdtKey, isNum ? Number(pdtKey) : -1, pdtKey, pdtKey, cleanOrg]
+          [
+            colorKey, colorKey, colorKey, colorKey,
+            colorKey, colorKey, colorKey, colorKey,
+            pdtKey, isNum ? Number(pdtKey) : -1, pdtKey, pdtKey,
+            ...orgP.params,
+          ]
         );
         if (pRows.length > 0) {
           const p = pRows[0];
@@ -214,7 +226,7 @@ class SeoService {
             firstJsonImg(p.primary_img) ||
             firstJsonImg(p.pdt_imgs) ||
             firstJsonImg(p.variant_imgs) ||
-            DEFAULT_FALLBACK_SEO.ogImage;
+            '';
           entityFallback = {
             title: `${p.product}${p.pdt_code ? ` (${p.pdt_code})` : ''} | TAITON`,
             description: p.desc || `${p.product} — TAITON Architectural Hardware`,
@@ -229,37 +241,66 @@ class SeoService {
         }
       } else if (
         (entityRouteType === '/product-category' || entityRouteType === '/product-list') &&
-        (parsedQuery.subSubId || parsedQuery.subId || parsedQuery.catId || parsedQuery.cat || parsedQuery.id || routeSlugArg)
+        (
+          parsedQuery.subSubCatId ||
+          parsedQuery.subSubId ||
+          parsedQuery.subSub ||
+          parsedQuery.subId ||
+          parsedQuery.subCatId ||
+          parsedQuery.sub_id ||
+          parsedQuery.sub ||
+          parsedQuery.catId ||
+          parsedQuery.cat_id ||
+          parsedQuery.cat ||
+          parsedQuery.id ||
+          routeSlugArg
+        )
       ) {
         const catKey = String(
-          parsedQuery.subSubId || parsedQuery.subId || parsedQuery.catId || parsedQuery.cat || parsedQuery.id || routeSlugArg
+          parsedQuery.subSubCatId ||
+          parsedQuery.subSubId ||
+          parsedQuery.subSub ||
+          parsedQuery.subId ||
+          parsedQuery.subCatId ||
+          parsedQuery.sub_id ||
+          parsedQuery.sub ||
+          parsedQuery.catId ||
+          parsedQuery.cat_id ||
+          parsedQuery.cat ||
+          parsedQuery.id ||
+          routeSlugArg
         ).trim();
         const isNum = /^\d+$/.test(catKey);
+        const orgC = this._orgClause('org_code', cleanOrg);
         const [cRows] = await pool.query(
           `SELECT id, category, url_slug, description, img, banner_img
            FROM tb_pdt_categories
            WHERE (id = ? OR LOWER(url_slug) = LOWER(?) OR category LIKE ?)
-             AND ${this._orgFilterSql('org_code')}
+             AND ${orgC.clause}
+             AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('inactive', 'deleted', 'archived')
+           ORDER BY (CASE WHEN id = ? THEN 0 WHEN LOWER(url_slug) = LOWER(?) THEN 1 ELSE 2 END), id DESC
            LIMIT 1`,
-          [isNum ? Number(catKey) : -1, catKey, `%${catKey.replace(/-/g, ' ')}%`, cleanOrg]
+          [isNum ? Number(catKey) : -1, catKey, `%${catKey.replace(/-/g, ' ')}%`, ...orgC.params, isNum ? Number(catKey) : -1, catKey]
         );
         if (cRows.length > 0) {
           const c = cRows[0];
-          row = await this._findSeoRow([`cat-${c.id}`, `subcat-${c.id}`, c.url_slug || ''].filter(Boolean), cleanOrg);
+          row = await this._findSeoRow([`cat-${c.id}`, `subcat-${c.id}`, `s2c-${c.id}`, c.url_slug || ''].filter(Boolean), cleanOrg);
           entityFallback = {
             title: `${c.category} | TAITON Architectural Hardware`,
             description: c.description || `Explore TAITON ${c.category} architectural hardware solutions.`,
             keywords: `${c.category}, architectural hardware, TAITON`,
-            img: c.banner_img || c.img || DEFAULT_FALLBACK_SEO.ogImage,
+            img: firstJsonImg(c.img) || '',
+            fallbackImg: firstJsonImg(c.banner_img) || '',
             imgAlt: c.category,
             ogType: 'website',
             schemaType: 'CollectionPage',
           };
         }
       } else if (entityRouteType === '/catalogue-view' && parsedQuery.id) {
+        const orgCt = this._orgClause('org_code', cleanOrg);
         const [catgRows] = await pool.query(
-          `SELECT id, title, thumbnail_img, image_1 FROM tb_web_catalogs WHERE id = ? AND ${this._orgFilterSql('org_code')} LIMIT 1`,
-          [Number(parsedQuery.id) || 0, cleanOrg]
+          `SELECT id, title, thumbnail_img, image_1 FROM tb_web_catalogs WHERE id = ? AND ${orgCt.clause} LIMIT 1`,
+          [Number(parsedQuery.id) || 0, ...orgCt.params]
         );
         if (catgRows.length > 0) {
           const ct = catgRows[0];
@@ -267,7 +308,7 @@ class SeoService {
             title: `${ct.title || 'Catalogue'} | TAITON Catalogues`,
             description: `Explore ${ct.title || 'TAITON Product Catalogue'} interactive PDF & flipbook.`,
             keywords: `${ct.title || 'Catalogue'}, TAITON architectural hardware`,
-            img: ct.thumbnail_img || ct.image_1 || DEFAULT_FALLBACK_SEO.ogImage,
+            img: firstJsonImg(ct.thumbnail_img) || firstJsonImg(ct.image_1) || '',
             imgAlt: ct.title || 'TAITON Catalogue',
             ogType: 'website',
             schemaType: 'WebPage',
@@ -301,7 +342,7 @@ class SeoService {
     const combinedKeywords = [focusKeywords, secondaryKeywords].filter(Boolean).join(', ');
     const ogTitle = row?.og_title || entityFallback?.title || title;
     const ogDescription = row?.og_description || entityFallback?.description || description;
-    const rawImg = entityFallback?.img || row?.img || DEFAULT_FALLBACK_SEO.ogImage;
+    const rawImg = entityFallback?.img || row?.img || entityFallback?.fallbackImg || DEFAULT_FALLBACK_SEO.ogImage;
     const ogImage = toAbsoluteUrl(rawImg, baseOrigin);
     const ogImageAlt = row?.img_alt || entityFallback?.imgAlt || ogTitle;
     const canonicalUrl = row?.canonical_url
@@ -413,14 +454,15 @@ class SeoService {
     };
 
     try {
+      const org = this._orgClause('org_code', orgCode);
       const [pageRows] = await pool.query(
         `SELECT route_ext, synced_at, robot
          FROM tb_web_seo
          WHERE is_page_seo = 1
-           AND ${this._orgFilterSql('org_code')}
+           AND ${org.clause}
            AND (status IS NULL OR LOWER(status) IN ('live', 'active'))
            AND (view IS NULL OR LOWER(view) != 'hide')`,
-        [orgCode]
+        org.params
       );
       for (const r of pageRows) {
         if (String(r.robot || '').toLowerCase().includes('noindex')) continue;
@@ -430,8 +472,8 @@ class SeoService {
 
       const [cats] = await pool.query(
         `SELECT id, synced_at FROM tb_pdt_categories
-         WHERE ${this._orgFilterSql('org_code')} AND LOWER(status) IN ('live', 'active')`,
-        [orgCode]
+         WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
+        org.params
       );
       for (const c of cats) {
         addUrl(`/product-category?id=${c.id}`, c.synced_at, '0.75', 'weekly');
@@ -439,8 +481,8 @@ class SeoService {
 
       const [pdts] = await pool.query(
         `SELECT id, synced_at FROM tb_pdt_products
-         WHERE ${this._orgFilterSql('org_code')} AND LOWER(status) IN ('live', 'active')`,
-        [orgCode]
+         WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
+        org.params
       );
       for (const p of pdts) {
         addUrl(`/product-detail?id=${p.id}`, p.synced_at, '0.8', 'weekly');
@@ -448,8 +490,8 @@ class SeoService {
 
       const [blogs] = await pool.query(
         `SELECT id, synced_at FROM tb_web_blogs
-         WHERE ${this._orgFilterSql('org_code')} AND LOWER(status) IN ('live', 'active')`,
-        [orgCode]
+         WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
+        org.params
       );
       for (const b of blogs) {
         addUrl(`/blog-detail?id=${b.id}`, b.synced_at, '0.7', 'weekly');
