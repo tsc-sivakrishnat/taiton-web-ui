@@ -7,10 +7,12 @@
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # 2. Proxy API and health requests to backend if running on local port 8789
+  # 2. Proxy API, health, and crawler endpoints to backend if running on local port 8789
   <IfModule mod_proxy.c>
     RewriteRule ^api/(.*)$ http://127.0.0.1:8789/api/$1 [P,L]
     RewriteRule ^health(.*)$ http://127.0.0.1:8789/health$1 [P,L]
+    RewriteRule ^robots\.txt$ http://127.0.0.1:8789/robots.txt [P,L]
+    RewriteRule ^sitemap\.xml$ http://127.0.0.1:8789/sitemap.xml [P,L]
   </IfModule>
 
   # 3. Do not rewrite missing static assets to index.html (prevents 422 / MIME mismatch)

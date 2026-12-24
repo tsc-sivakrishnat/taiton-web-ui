@@ -337,7 +337,7 @@ class SeoService {
 
     const title = row?.title || entityFallback?.title || DEFAULT_FALLBACK_SEO.title;
     const description = row?.description || entityFallback?.description || DEFAULT_FALLBACK_SEO.description;
-    const focusKeywords = row?.focus_keywords || DEFAULT_FALLBACK_SEO.focusKeywords;
+    const focusKeywords = row?.focus_keywords || entityFallback?.focusKeywords || DEFAULT_FALLBACK_SEO.focusKeywords;
     const secondaryKeywords = row?.keywords || entityFallback?.keywords || DEFAULT_FALLBACK_SEO.keywords;
     const combinedKeywords = [focusKeywords, secondaryKeywords].filter(Boolean).join(', ');
     const ogTitle = row?.og_title || entityFallback?.title || title;
@@ -433,6 +433,10 @@ class SeoService {
     }
 
     updated = updated.replace(/<\/head>/i, `  ${seoTags}\n</head>`);
+
+    const safeBodyKw = seo.keywords ? `<p style="font-size:13px;color:#475569;margin-top:8px;">${safeKeywords}</p>` : '';
+    const ssrFallbackHtml = `<div id="root"><main style="max-width:960px;margin:48px auto;padding:24px;font-family:Inter,sans-serif;color:#0f172a;"><h1>${safeTitle}</h1><p style="font-size:15px;line-height:1.6;color:#334155;">${safeDesc}</p>${safeBodyKw}<nav aria-label="Primary sections" style="margin-top:16px;display:flex;gap:14px;flex-wrap:wrap;font-size:14px;"><a href="/">Home</a><a href="/products">Products</a><a href="/catalogues">Catalogues</a><a href="/about">About Us</a><a href="/blogs">Blogs</a><a href="/contact-us">Contact Us</a></nav></main></div>`;
+    updated = updated.replace(/<div\s+id=["']root["']\s*><\/div>/i, ssrFallbackHtml);
     return updated;
   }
 
@@ -453,8 +457,28 @@ class SeoService {
       });
     };
 
+    const corePublicRoutes = [
+      { path: '/', priority: '1.0', changefreq: 'daily' },
+      { path: '/about', priority: '0.8', changefreq: 'monthly' },
+      { path: '/products', priority: '0.9', changefreq: 'daily' },
+      { path: '/new-arrivals', priority: '0.8', changefreq: 'weekly' },
+      { path: '/product-category', priority: '0.8', changefreq: 'weekly' },
+      { path: '/catalogues', priority: '0.8', changefreq: 'weekly' },
+      { path: '/explore-spaces', priority: '0.75', changefreq: 'weekly' },
+      { path: '/experience-center', priority: '0.75', changefreq: 'monthly' },
+      { path: '/operations', priority: '0.7', changefreq: 'monthly' },
+      { path: '/awards', priority: '0.7', changefreq: 'monthly' },
+      { path: '/exhibitions-events', priority: '0.75', changefreq: 'weekly' },
+      { path: '/blogs', priority: '0.85', changefreq: 'daily' },
+      { path: '/videos', priority: '0.75', changefreq: 'weekly' },
+      { path: '/careers', priority: '0.7', changefreq: 'weekly' },
+      { path: '/our-team', priority: '0.7', changefreq: 'monthly' },
+      { path: '/contact-us', priority: '0.8', changefreq: 'monthly' },
+    ];
+
     try {
       const org = this._orgClause('org_code', orgCode);
+      const noIndexSet = new Set();
       const [pageRows] = await pool.query(
         `SELECT route_ext, synced_at, robot
          FROM tb_web_seo
@@ -465,27 +489,43 @@ class SeoService {
         org.params
       );
       for (const r of pageRows) {
-        if (String(r.robot || '').toLowerCase().includes('noindex')) continue;
         const p = r.route_ext || '/';
+        if (String(r.robot || '').toLowerCase().includes('noindex')) {
+          noIndexSet.add(p.startsWith('/') ? p : `/${p}`);
+          continue;
+        }
         addUrl(p, r.synced_at, p === '/' ? '1.0' : '0.8', p === '/' ? 'daily' : 'weekly');
       }
 
+      for (const rt of corePublicRoutes) {
+        if (!noIndexSet.has(rt.path)) {
+          addUrl(rt.path, null, rt.priority, rt.changefreq);
+        }
+      }
+
       const [cats] = await pool.query(
-        `SELECT id, synced_at FROM tb_pdt_categories
+        `SELECT id, parent_id, type, synced_at FROM tb_pdt_categories
          WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
         org.params
       );
       for (const c of cats) {
-        addUrl(`/product-category?id=${c.id}`, c.synced_at, '0.75', 'weekly');
+        const isRoot = !Number(c.parent_id) && !['sc', 's2c'].includes(String(c.type || '').toLowerCase());
+        addUrl(
+          isRoot ? `/product-category?catId=${c.id}` : `/product-list?catId=${c.id}`,
+          c.synced_at,
+          '0.75',
+          'weekly'
+        );
       }
 
       const [pdts] = await pool.query(
-        `SELECT id, synced_at FROM tb_pdt_products
+        `SELECT id, pdt_code, synced_at FROM tb_pdt_products
          WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
         org.params
       );
       for (const p of pdts) {
-        addUrl(`/product-detail?id=${p.id}`, p.synced_at, '0.8', 'weekly');
+        const pdtKey = encodeURIComponent(p.pdt_code || String(p.id));
+        addUrl(`/product-detail?code=${pdtKey}`, p.synced_at, '0.8', 'weekly');
       }
 
       const [blogs] = await pool.query(
@@ -496,8 +536,20 @@ class SeoService {
       for (const b of blogs) {
         addUrl(`/blog-detail?id=${b.id}`, b.synced_at, '0.7', 'weekly');
       }
+
+      const [catalogs] = await pool.query(
+        `SELECT id, synced_at FROM tb_web_catalogs
+         WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
+        org.params
+      );
+      for (const ct of catalogs) {
+        addUrl(`/catalogue-view?id=${ct.id}`, ct.synced_at, '0.7', 'monthly');
+      }
     } catch (e) {
       logger.warn('SeoService.generateSitemapXml error:', e.message);
+      for (const rt of corePublicRoutes) {
+        addUrl(rt.path, null, rt.priority, rt.changefreq);
+      }
     }
 
     if (urls.length === 0) {
