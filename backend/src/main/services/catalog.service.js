@@ -524,6 +524,7 @@ class CatalogService {
               urlSlug: sc.url_slug || '',
               url: `/product-list?catId=${sc.id}`,
               items,
+              directProducts: directSubProducts,
               products: subProducts,
             };
           });
@@ -550,6 +551,7 @@ class CatalogService {
           urlSlug: cat.url_slug || '',
           url: `/product-list?catId=${cat.id}`,
           subcategories,
+          directProducts: directCatProducts,
           products: catProducts,
         };
       });
