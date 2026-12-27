@@ -7,6 +7,7 @@ const customerRoutes = require('./customer.routes');
 const contactController = require('../controllers/contact.controller');
 const seoController = require('../controllers/seo.controller');
 const catalogController = require('../controllers/catalog.controller');
+const analyticsController = require('../controllers/analytics.controller');
 
 // Attachment download proxy (ensures cross-origin PDFs download directly without opening a tab)
 router.get('/download', (req, res) => catalogController.downloadFile(req, res));
@@ -15,6 +16,10 @@ router.get('/public/download', (req, res) => catalogController.downloadFile(req,
 // Public SEO metadata lookup
 router.get('/seo', (req, res) => seoController.getSeoByRoute(req, res));
 router.get('/public/seo', (req, res) => seoController.getSeoByRoute(req, res));
+
+// Public Page & Product Visit Analytics (Web DB only)
+router.post('/analytics/visit', (req, res) => analyticsController.recordVisit(req, res));
+router.post('/public/analytics/visit', (req, res) => analyticsController.recordVisit(req, res));
 
 // Public Contact & Careers Application endpoints
 router.post('/contact', (req, res) => contactController.submitContact(req, res));

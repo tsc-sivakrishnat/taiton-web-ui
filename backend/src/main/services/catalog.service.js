@@ -451,10 +451,29 @@ function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}
 class CatalogService {
   async getCategories(orgCode = config.orgCode) {
     try {
-      const allRows = await catalogQueries.getCategories(orgCode);
+      const [allRows, productRows] = await Promise.all([
+        catalogQueries.getCategories(orgCode),
+        catalogQueries.getProducts({ limit: 1000, offset: 0, orgCode }).catch(() => []),
+      ]);
 
       if (!allRows || allRows.length === 0) {
         return { success: true, count: 0, categories: [] };
+      }
+
+      const productsByCatId = new Map();
+      for (const p of productRows || []) {
+        const key = Number(p.category_id || 0);
+        if (!key) continue;
+        if (!productsByCatId.has(key)) productsByCatId.set(key, []);
+        const pCode = p.code || String(p.id);
+        productsByCatId.get(key).push({
+          id: p.id,
+          code: pCode,
+          name: p.name || '',
+          urlSlug: p.url_slug || '',
+          image: extractFirstImgUrl(p.image),
+          url: `/product-detail?code=${encodeURIComponent(pCode)}`,
+        });
       }
 
       const normType = (t) => String(t || '').trim().toLowerCase();
@@ -480,7 +499,18 @@ class CatalogService {
                 catalogId: s2.catalog_id || null,
                 urlSlug: s2.url_slug || '',
                 url: `/product-list?catId=${s2.id}`,
+                products: productsByCatId.get(Number(s2.id)) || [],
               }));
+
+            const directSubProducts = productsByCatId.get(Number(sc.id)) || [];
+            const nestedItemProducts = items.flatMap((it) => it.products || []);
+            const seenSubProd = new Set();
+            const subProducts = [...directSubProducts, ...nestedItemProducts].filter((pr) => {
+              const k = String(pr.id || pr.code);
+              if (seenSubProd.has(k)) return false;
+              seenSubProd.add(k);
+              return true;
+            });
 
             return {
               id: sc.id,
@@ -494,8 +524,19 @@ class CatalogService {
               urlSlug: sc.url_slug || '',
               url: `/product-list?catId=${sc.id}`,
               items,
+              products: subProducts,
             };
           });
+
+        const directCatProducts = productsByCatId.get(Number(cat.id)) || [];
+        const nestedCatProducts = subcategories.flatMap((sc) => sc.products || []);
+        const seenCatProd = new Set();
+        const catProducts = [...directCatProducts, ...nestedCatProducts].filter((pr) => {
+          const k = String(pr.id || pr.code);
+          if (seenCatProd.has(k)) return false;
+          seenCatProd.add(k);
+          return true;
+        });
 
         return {
           id: cat.id,
@@ -509,6 +550,7 @@ class CatalogService {
           urlSlug: cat.url_slug || '',
           url: `/product-list?catId=${cat.id}`,
           subcategories,
+          products: catProducts,
         };
       });
 
@@ -802,15 +844,63 @@ class CatalogService {
 
   async getSpaces(orgCode = config.orgCode) {
     try {
-      const rows = await catalogQueries.getSpaces(orgCode);
-      const spaces = [];
+      const [rows, colorMap] = await Promise.all([
+        catalogQueries.getSpaces(orgCode),
+        catalogQueries.getCommonsColorMap(orgCode),
+      ]);
 
-      for (const sp of rows) {
-        const hotspots = await catalogQueries.getSpaceHotspots(sp.id);
+      const spaceHotspotsList = await Promise.all(
+        rows.map((sp) => catalogQueries.getSpaceHotspots(sp.id))
+      );
+
+      const allPdtIds = [];
+      for (const hotspots of spaceHotspotsList) {
+        for (const h of hotspots) {
+          const pid = Number(h.resolved_pdt_id || h.product_id || 0);
+          if (pid > 0) allPdtIds.push(pid);
+        }
+      }
+
+      const variantRows = await catalogQueries.getVariantsByProductIds(allPdtIds);
+      const variantsByPdtId = new Map();
+      for (const v of variantRows) {
+        const pid = Number(v.pdt_id);
+        if (!variantsByPdtId.has(pid)) variantsByPdtId.set(pid, []);
+        variantsByPdtId.get(pid).push(v);
+      }
+
+      const spaces = rows.map((sp, spIdx) => {
+        const hotspots = spaceHotspotsList[spIdx] || [];
         const pts = hotspots.map((h) => {
           const specs = normalizeSpecsList(h.product_specs);
           const features = normalizeFeaturesList(h.product_features);
-          const variants = safeJsonParse(h.product_variants, []);
+          const infoVariants = safeJsonParse(h.product_variants, []);
+          const pdtId = Number(h.resolved_pdt_id || h.product_id || 0);
+          const dbVariants = pdtId > 0 ? (variantsByPdtId.get(pdtId) || []) : [];
+          const resolvedColor = resolveProductColorsFromCommons({
+            colour_ids: h.colour_ids,
+            colours: h.product_colours || h.info_colours,
+            default_colour: h.product_default_colour || h.info_default_colour,
+            default_colour_id: h.default_colour_id,
+          }, colorMap);
+          const formattedVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+          const defaultColKey = String(resolvedColor.defaultColour || '').trim().toLowerCase();
+          const defaultVariant = defaultColKey
+            ? formattedVariants.find((v) =>
+                [v.colour, v.color, v.name].some((val) => String(val || '').trim().toLowerCase() === defaultColKey)
+              )
+            : formattedVariants[0];
+          const parsedPdtImgs = safeJsonParse(h.product_common_imgs, []);
+          const commonImages = Array.isArray(parsedPdtImgs)
+            ? parsedPdtImgs.map((x) => extractFirstImgUrl(x)).filter(Boolean)
+            : [];
+          const defaultImage = extractFirstImgUrl(h.product_img);
+          const resolvedImg = resolveAlignedProductImage({
+            variant: defaultVariant,
+            productImage: defaultImage,
+            commonImages,
+            fallbackVariants: formattedVariants,
+          });
           const hasProductInfo = Boolean(h.product_name || h.c || h.label);
           return {
             id: h.id,
@@ -822,19 +912,26 @@ class CatalogService {
               c: h.c,
               name: h.product_name || h.label || h.c || '',
               label: h.label || h.product_name || h.c || '',
-              img: h.product_img || '',
+              defaultImage,
+              commonImages,
+              img: resolvedImg,
+              images: Array.from(new Set([defaultImage, ...commonImages].filter(Boolean))),
               d: h.product_desc || '',
               description: h.product_desc || '',
               price: h.product_price ? `₹${h.product_price}` : '',
               features: Array.isArray(features) ? features : [],
               s: specs,
               specifications: specs,
-              variants: Array.isArray(variants) ? variants : [],
+              defaultColour: resolvedColor.defaultColour,
+              colours: resolvedColor.colours,
+              colourIds: resolvedColor.colourIds,
+              colorSwatches: resolvedColor.colorSwatches,
+              variants: formattedVariants,
             } : null,
           };
         });
 
-        spaces.push({
+        return {
           id: sp.id,
           name: sp.name || sp.title || '',
           title: sp.title || sp.name || '',
@@ -844,8 +941,8 @@ class CatalogService {
           sort_order: sp.sort_order,
           pts,
           hotspots: pts,
-        });
-      }
+        };
+      });
 
       return {
         success: true,

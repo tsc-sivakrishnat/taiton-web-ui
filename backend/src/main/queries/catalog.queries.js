@@ -383,6 +383,7 @@ const catalogQueries = {
    * Get hotspots with linked product info for a space
    */
   async getSpaceHotspots(spaceId) {
+    await this.ensureProductColorColumns();
     const [rows] = await pool.query(
       `SELECT 
          h.id,
@@ -393,13 +394,21 @@ const catalogQueries = {
          h.y_pos AS y,
          h.label,
          h.sort_order,
+         p.id AS resolved_pdt_id,
          p.product AS product_name,
          p.primary_img AS product_img,
+         p.default_colour AS product_default_colour,
+         p.default_colour_id,
+         p.colours AS product_colours,
+         p.colour_ids,
          pi.desc AS product_desc,
          pi.price AS product_price,
          pi.features AS product_features,
          pi.specs AS product_specs,
-         pi.variants AS product_variants
+         pi.pdt_imgs AS product_common_imgs,
+         pi.variants AS product_variants,
+         pi.default_colour AS info_default_colour,
+         pi.colours AS info_colours
        FROM tb_web_space_hotspots h
        LEFT JOIN tb_pdt_products p ON (h.product_id = p.id OR (h.product_code IS NOT NULL AND h.product_code != '' AND p.pdt_code COLLATE utf8mb4_general_ci = h.product_code COLLATE utf8mb4_general_ci))
        LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
