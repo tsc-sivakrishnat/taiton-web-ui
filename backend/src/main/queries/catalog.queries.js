@@ -410,8 +410,12 @@ const catalogQueries = {
          pi.default_colour AS info_default_colour,
          pi.colours AS info_colours
        FROM tb_web_space_hotspots h
-       LEFT JOIN tb_pdt_products p ON (h.product_id = p.id OR (h.product_code IS NOT NULL AND h.product_code != '' AND p.pdt_code COLLATE utf8mb4_general_ci = h.product_code COLLATE utf8mb4_general_ci))
-       LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
+       LEFT JOIN tb_pdt_products p ON p.id = COALESCE(
+         (SELECT p1.id FROM tb_pdt_products p1 WHERE h.product_id IS NOT NULL AND h.product_id > 0 AND p1.id = h.product_id AND p1.status = 'live' LIMIT 1),
+         (SELECT p2.id FROM tb_pdt_products p2 WHERE h.product_code IS NOT NULL AND h.product_code != '' AND p2.pdt_code COLLATE utf8mb4_general_ci = h.product_code COLLATE utf8mb4_general_ci AND p2.status = 'live' ORDER BY p2.id DESC LIMIT 1),
+         NULLIF(h.product_id, 0)
+       )
+       LEFT JOIN tb_pdt_product_info pi ON pi.id = (SELECT MAX(pi2.id) FROM tb_pdt_product_info pi2 WHERE pi2.pdt_id = p.id)
        WHERE h.space_id = ?
        ORDER BY h.sort_order ASC, h.id ASC`,
       [spaceId]

@@ -872,7 +872,10 @@ class CatalogService {
       }
 
       const spaces = rows.map((sp, spIdx) => {
-        const hotspots = spaceHotspotsList[spIdx] || [];
+        const rawHotspots = spaceHotspotsList[spIdx] || [];
+        const hotspots = rawHotspots.filter(
+          (h, idx, arr) => !h.id || arr.findIndex((x) => x.id === h.id) === idx
+        );
         const pts = hotspots.map((h) => {
           const specs = normalizeSpecsList(h.product_specs);
           const features = normalizeFeaturesList(h.product_features);
