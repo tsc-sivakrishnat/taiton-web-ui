@@ -302,7 +302,7 @@ const catalogQueries = {
     try {
       const org = orgClause('org_code', orgCode);
       const [rows] = await pool.query(
-        `SELECT id, LOWER(TRIM(name)) AS color_key, name, hex_code, image_url FROM tb_pdt_commons_colors WHERE ${org.clause}`,
+        `SELECT id, LOWER(TRIM(name)) AS color_key, name, hex_code, image_url FROM tb_pdt_commons_colors WHERE (status IS NULL OR LOWER(status) != 'deleted') AND ${org.clause}`,
         org.params
       );
       const map = { byId: {} };

@@ -53,6 +53,26 @@ class ContactController {
 
       const contactName = full_name || fullName || name || 'Website Visitor';
       const normalizedType = String(requestType || 'contact_us').toLowerCase();
+      let normalizedPhone = phone ? String(phone).trim() : null;
+      if (normalizedType === 'quick_quote' || normalizedType === 'get_a_quote') {
+        if (!normalizedPhone || /[a-zA-Z]/.test(normalizedPhone)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Phone number must start with +91 followed by 10 digits.',
+          });
+        }
+        let phoneDigits = normalizedPhone.replace(/\D/g, '');
+        if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) {
+          phoneDigits = phoneDigits.slice(2);
+        }
+        if (!/^\d{10}$/.test(phoneDigits)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Phone number must contain +91 followed by exactly 10 digits.',
+          });
+        }
+        normalizedPhone = `+91 ${phoneDigits}`;
+      }
       const rawQuotedList = Array.isArray(quotedItems) ? quotedItems : (Array.isArray(cartItems) ? cartItems : []);
       const cleanQuotedItems = rawQuotedList
         .filter((it) => it && (it.name || it.code || it.productName || it.productCode))
@@ -122,7 +142,7 @@ class ContactController {
       const [result] = await pool.query(
         `INSERT INTO tb_web_contact (org_code, request_type, full_name, email, phone, subject, message, metadata_json, status, is_read)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', 0)`,
-        [config.orgCode, normalizedType, contactName, email || null, phone || null, resolvedSubject, contactMsg, JSON.stringify(metadata)]
+        [config.orgCode, normalizedType, contactName, email || null, normalizedPhone || null, resolvedSubject, contactMsg, JSON.stringify(metadata)]
       );
 
       return res.status(201).json({

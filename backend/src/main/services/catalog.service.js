@@ -339,16 +339,17 @@ function resolveAlignedProductImage({ variant, productImage, commonImages = [], 
 
 function resolveProductColorsFromCommons(p, colorMap = {}) {
   const byId = colorMap.byId || {};
+  const hasCommonsRegistry = Object.keys(byId).length > 0;
   const rawIds = safeJsonParse(p.colour_ids, []);
   const colourIds = Array.isArray(rawIds) ? rawIds.map(Number).filter((n) => !isNaN(n) && n > 0) : [];
-  const rawNames = safeJsonParse(p.colours || p.product_colours, []);
+  const rawNames = safeJsonParse(p.product_colours || p.colours, []);
   const fallbackNames = Array.isArray(rawNames) ? rawNames.map((n) => String(n || '').trim()).filter(Boolean) : [];
 
   const colorSwatches = [];
   const resolvedNames = [];
   const seen = new Set();
 
-  if (colourIds.length > 0) {
+  if (colourIds.length > 0 && hasCommonsRegistry) {
     for (const cid of colourIds) {
       const meta = byId[cid];
       if (meta && meta.name && !seen.has(meta.name.toLowerCase())) {
@@ -362,29 +363,36 @@ function resolveProductColorsFromCommons(p, colorMap = {}) {
         });
       }
     }
-  }
-
-  for (const cname of fallbackNames) {
-    const meta = colorMap[cname.toLowerCase()] || {};
-    const finalName = meta.name || cname;
-    if (!seen.has(finalName.toLowerCase())) {
-      seen.add(finalName.toLowerCase());
-      resolvedNames.push(finalName);
-      colorSwatches.push({
-        id: meta.id || null,
-        name: finalName,
-        hexCode: meta.hexCode || '',
-        imageUrl: meta.colorImage || '',
-      });
+  } else {
+    for (const cname of fallbackNames) {
+      const meta = colorMap[cname.toLowerCase()] || {};
+      const finalName = meta.name || cname;
+      if (!seen.has(finalName.toLowerCase())) {
+        seen.add(finalName.toLowerCase());
+        resolvedNames.push(finalName);
+        colorSwatches.push({
+          id: meta.id || null,
+          name: finalName,
+          hexCode: meta.hexCode || '',
+          imageUrl: meta.colorImage || '',
+        });
+      }
     }
   }
 
-  let defaultColour = p.default_colour || p.product_default_colour || '';
-  const defId = p.default_colour_id ? Number(p.default_colour_id) : null;
+  let defaultColour = p.product_default_colour || p.default_colour || '';
+  let defId = p.default_colour_id ? Number(p.default_colour_id) : null;
   if (defId && byId[defId]?.name) {
     defaultColour = byId[defId].name;
   } else if (defaultColour && colorMap[String(defaultColour).trim().toLowerCase()]?.name) {
     defaultColour = colorMap[String(defaultColour).trim().toLowerCase()].name;
+  }
+  if (resolvedNames.length > 0) {
+    const stillAssigned = defaultColour && resolvedNames.some((n) => n.toLowerCase() === String(defaultColour).trim().toLowerCase());
+    if (!stillAssigned) {
+      defaultColour = resolvedNames[0];
+      defId = colorSwatches[0]?.id || null;
+    }
   }
 
   return {
@@ -394,6 +402,18 @@ function resolveProductColorsFromCommons(p, colorMap = {}) {
     defaultColour,
     colorSwatches,
   };
+}
+
+function filterVariantsByAssignedColors(variants = [], resolvedColor = {}) {
+  const assignedNames = Array.isArray(resolvedColor?.colours) ? resolvedColor.colours : [];
+  if (!Array.isArray(variants) || variants.length === 0 || assignedNames.length === 0) {
+    return Array.isArray(variants) ? variants : [];
+  }
+  const allowedSet = new Set(assignedNames.map((n) => String(n || '').trim().toLowerCase()).filter(Boolean));
+  return variants.filter((v) => {
+    const colKey = String(v?.colour || v?.color || '').trim().toLowerCase();
+    return colKey && allowedSet.has(colKey);
+  });
 }
 
 function formatProductVariants(dbVariants = [], infoVariants = [], colorMap = {}, resolvedColor = {}) {
@@ -612,7 +632,10 @@ class CatalogService {
         const kits = normalizeKitsList(p.kits);
         const resolvedColor = resolveProductColorsFromCommons(p, colorMap);
         const dbVariants = variantsByPdtId.get(Number(p.id)) || [];
-        const formattedVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+        const formattedVariants = filterVariantsByAssignedColors(
+          formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor),
+          resolvedColor
+        );
         const defaultColKey = String(resolvedColor.defaultColour || '').trim().toLowerCase();
         const defaultVariant = defaultColKey
           ? formattedVariants.find((v) =>
@@ -702,7 +725,10 @@ class CatalogService {
         ...commonImages,
       ].filter(Boolean)));
 
-      const finalVariants = formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor);
+      const finalVariants = filterVariantsByAssignedColors(
+        formatProductVariants(dbVariants, infoVariants, colorMap, resolvedColor),
+        resolvedColor
+      );
       const defaultColKey = String(resolvedColor.defaultColour || '').trim().toLowerCase();
       const defaultVar = defaultColKey
         ? finalVariants.find((v) =>
