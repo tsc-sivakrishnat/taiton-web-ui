@@ -47,7 +47,21 @@ class CustomerController {
   async updateProfile(req, res) {
     try {
       const { name, mobile } = req.body;
-      const user = await customerService.updateProfile(req.customer.id, { name, mobile });
+      let normalizedMobile = mobile ? String(mobile).trim() : '';
+      if (normalizedMobile) {
+        if (/[a-zA-Z]/.test(normalizedMobile)) {
+          return res.status(400).json({ success: false, message: 'Mobile number must start with +91 followed by 10 digits.' });
+        }
+        let digits = normalizedMobile.replace(/\D/g, '');
+        if (digits.length === 12 && digits.startsWith('91')) {
+          digits = digits.slice(2);
+        }
+        if (!/^\d{10}$/.test(digits)) {
+          return res.status(400).json({ success: false, message: 'Mobile number must contain +91 followed by exactly 10 digits.' });
+        }
+        normalizedMobile = `+91 ${digits}`;
+      }
+      const user = await customerService.updateProfile(req.customer.id, { name, mobile: normalizedMobile });
       return res.status(200).json({ success: true, user });
     } catch (err) {
       logger.error('[CustomerController] Update profile error:', err.message);

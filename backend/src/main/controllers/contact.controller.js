@@ -27,6 +27,27 @@ async function ensureContactTable() {
   } catch (e) {}
 }
 
+function validateAndFormatIndianPhone(rawPhone, { required = false } = {}) {
+  const str = rawPhone ? String(rawPhone).trim() : '';
+  if (!str) {
+    if (required) {
+      return { valid: false, message: 'Phone number must start with +91 followed by 10 digits.', formatted: null };
+    }
+    return { valid: true, formatted: null };
+  }
+  if (/[a-zA-Z]/.test(str)) {
+    return { valid: false, message: 'Phone number must start with +91 followed by 10 digits.', formatted: null };
+  }
+  let digits = str.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  }
+  if (!/^\d{10}$/.test(digits)) {
+    return { valid: false, message: 'Phone number must contain +91 followed by exactly 10 digits.', formatted: null };
+  }
+  return { valid: true, formatted: `+91 ${digits}` };
+}
+
 class ContactController {
   async submitContact(req, res) {
     try {
@@ -53,26 +74,15 @@ class ContactController {
 
       const contactName = full_name || fullName || name || 'Website Visitor';
       const normalizedType = String(requestType || 'contact_us').toLowerCase();
-      let normalizedPhone = phone ? String(phone).trim() : null;
-      if (normalizedType === 'quick_quote' || normalizedType === 'get_a_quote') {
-        if (!normalizedPhone || /[a-zA-Z]/.test(normalizedPhone)) {
-          return res.status(400).json({
-            success: false,
-            message: 'Phone number must start with +91 followed by 10 digits.',
-          });
-        }
-        let phoneDigits = normalizedPhone.replace(/\D/g, '');
-        if (phoneDigits.length === 12 && phoneDigits.startsWith('91')) {
-          phoneDigits = phoneDigits.slice(2);
-        }
-        if (!/^\d{10}$/.test(phoneDigits)) {
-          return res.status(400).json({
-            success: false,
-            message: 'Phone number must contain +91 followed by exactly 10 digits.',
-          });
-        }
-        normalizedPhone = `+91 ${phoneDigits}`;
+      const requiresPhone = ['quick_quote', 'get_a_quote', 'contact_us', 'visit_booking'].includes(normalizedType);
+      const phoneCheck = validateAndFormatIndianPhone(phone, { required: requiresPhone });
+      if (!phoneCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: phoneCheck.message,
+        });
       }
+      const normalizedPhone = phoneCheck.formatted;
       const rawQuotedList = Array.isArray(quotedItems) ? quotedItems : (Array.isArray(cartItems) ? cartItems : []);
       const cleanQuotedItems = rawQuotedList
         .filter((it) => it && (it.name || it.code || it.productName || it.productCode))
@@ -245,7 +255,14 @@ class ContactController {
 
       const candidateName = full_name || fullName || name || `${firstName || ''} ${lastName || ''}`.trim() || 'Candidate';
       const candidateEmail = emailAddress || email || null;
-      const candidatePhone = phoneNumber || phone || null;
+      const phoneCheck = validateAndFormatIndianPhone(phoneNumber || phone, { required: true });
+      if (!phoneCheck.valid) {
+        return res.status(400).json({
+          success: false,
+          message: phoneCheck.message,
+        });
+      }
+      const candidatePhone = phoneCheck.formatted;
       const role = jobTitle || title || 'Open Position';
       const subject = `Job Application: ${role}`;
       const totalExp = totalWorkExperience || totalExperience || 'Not specified';
