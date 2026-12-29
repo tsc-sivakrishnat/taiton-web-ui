@@ -62,7 +62,9 @@ module.exports = {
     INNER JOIN tb_pdt_products p ON c.pdt_id = p.id AND LOWER(TRIM(p.status)) = 'live'
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
     LEFT JOIN tb_pdt_variants v ON c.variant_id = v.id
+      AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1'))
     WHERE c.customer_id = ?
+      AND (c.variant_id IS NULL OR v.id IS NOT NULL)
     ORDER BY c.updated_at DESC
   `,
 
@@ -119,7 +121,9 @@ module.exports = {
     INNER JOIN tb_pdt_products p ON w.pdt_id = p.id AND LOWER(TRIM(p.status)) = 'live'
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
     LEFT JOIN tb_pdt_variants v ON w.variant_id = v.id
+      AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1'))
     WHERE w.customer_id = ?
+      AND (w.variant_id IS NULL OR v.id IS NOT NULL)
     ORDER BY w.created_at DESC
   `,
 

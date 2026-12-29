@@ -277,7 +277,7 @@ class SeoService {
            FROM tb_pdt_categories
            WHERE (id = ? OR LOWER(url_slug) = LOWER(?) OR category LIKE ?)
              AND ${orgC.clause}
-             AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('inactive', 'deleted', 'archived')
+             AND LOWER(TRIM(COALESCE(status, ''))) IN ('live', 'active')
            ORDER BY (CASE WHEN id = ? THEN 0 WHEN LOWER(url_slug) = LOWER(?) THEN 1 ELSE 2 END), id DESC
            LIMIT 1`,
           [isNum ? Number(catKey) : -1, catKey, `%${catKey.replace(/-/g, ' ')}%`, ...orgC.params, isNum ? Number(catKey) : -1, catKey]
@@ -299,7 +299,12 @@ class SeoService {
       } else if (entityRouteType === '/catalogue-view' && parsedQuery.id) {
         const orgCt = this._orgClause('org_code', cleanOrg);
         const [catgRows] = await pool.query(
-          `SELECT id, title, thumbnail_img, image_1 FROM tb_web_catalogs WHERE id = ? AND ${orgCt.clause} LIMIT 1`,
+          `SELECT id, name AS title, thumbnail_img, image_1
+           FROM tb_web_catalogs
+           WHERE id = ?
+             AND ${orgCt.clause}
+             AND LOWER(TRIM(COALESCE(status, ''))) IN ('live', 'active')
+           LIMIT 1`,
           [Number(parsedQuery.id) || 0, ...orgCt.params]
         );
         if (catgRows.length > 0) {
@@ -530,9 +535,15 @@ class SeoService {
         addUrl(`/product-detail?code=${pdtKey}`, p.synced_at, '0.8', 'weekly');
       }
 
+      try {
+        const catalogQueries = require('../queries/catalog.queries');
+        await catalogQueries.ensureBlogsColumns();
+      } catch (_) {}
       const [blogs] = await pool.query(
         `SELECT id, synced_at FROM tb_web_blogs
-         WHERE ${org.clause} AND LOWER(status) IN ('live', 'active')`,
+         WHERE ${org.clause}
+           AND LOWER(status) IN ('live', 'active')
+           AND (view IS NULL OR LOWER(TRIM(view)) != 'hide')`,
         org.params
       );
       for (const b of blogs) {

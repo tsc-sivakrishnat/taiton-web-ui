@@ -49,24 +49,34 @@ const catalogQueries = {
         return [];
       }
 
-      // Return direct children or matching categories
+      // Return direct children or matching categories (only if ancestors are live)
       const [rows] = await pool.query(
-        `SELECT id, parent_id AS cat_id, type, category AS name, category AS title, category, img AS image, img, banner_img, status, sort_order
-         FROM tb_pdt_categories
-         WHERE status = 'live' AND ${org.clause} AND (parent_id IN (?) OR id IN (?))
-         ORDER BY sort_order ASC, id ASC`,
-        [...org.params, parentIds, parentIds]
+        `SELECT sc.id, sc.parent_id AS cat_id, sc.type, sc.category AS name, sc.category AS title, sc.category, sc.img AS image, sc.img, sc.banner_img, sc.status, sc.sort_order
+         FROM tb_pdt_categories sc
+         LEFT JOIN tb_pdt_categories pc ON sc.parent_id = pc.id
+         LEFT JOIN tb_pdt_categories gpc ON pc.parent_id = gpc.id
+         WHERE sc.status = 'live' AND ${orgClause('sc.org_code', orgCode).clause}
+           AND (sc.parent_id IN (?) OR sc.id IN (?))
+           AND (pc.id IS NULL OR LOWER(TRIM(pc.status)) = 'live')
+           AND (gpc.id IS NULL OR LOWER(TRIM(gpc.status)) = 'live')
+         ORDER BY sc.sort_order ASC, sc.id ASC`,
+        [...orgClause('sc.org_code', orgCode).params, parentIds, parentIds]
       );
       return rows;
     }
 
-    // Return all subcategories and sub-subcategories (type = 'sc' or 's2c' or parent_id > 0)
+    // Return all subcategories and sub-subcategories (type = 'sc' or 's2c' or parent_id > 0) with live ancestors
     const [rows] = await pool.query(
-      `SELECT id, parent_id AS cat_id, type, category AS name, category AS title, category, img AS image, img, banner_img, status, sort_order
-       FROM tb_pdt_categories
-       WHERE status = 'live' AND ${org.clause} AND (type IN ('sc', 's2c') OR parent_id > 0)
-       ORDER BY sort_order ASC, id ASC`,
-      org.params
+      `SELECT sc.id, sc.parent_id AS cat_id, sc.type, sc.category AS name, sc.category AS title, sc.category, sc.img AS image, sc.img, sc.banner_img, sc.status, sc.sort_order
+       FROM tb_pdt_categories sc
+       LEFT JOIN tb_pdt_categories pc ON sc.parent_id = pc.id
+       LEFT JOIN tb_pdt_categories gpc ON pc.parent_id = gpc.id
+       WHERE sc.status = 'live' AND ${orgClause('sc.org_code', orgCode).clause}
+         AND (sc.type IN ('sc', 's2c') OR sc.parent_id > 0)
+         AND (pc.id IS NULL OR LOWER(TRIM(pc.status)) = 'live')
+         AND (gpc.id IS NULL OR LOWER(TRIM(gpc.status)) = 'live')
+       ORDER BY sc.sort_order ASC, sc.id ASC`,
+      orgClause('sc.org_code', orgCode).params
     );
     return rows;
   },
@@ -134,6 +144,9 @@ const catalogQueries = {
       LEFT JOIN tb_pdt_categories grandparent_cat ON parent_cat.parent_id = grandparent_cat.id
       LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
       WHERE p.status = 'live' AND ${orgP.clause}
+        AND (c.id IS NULL OR LOWER(TRIM(c.status)) = 'live')
+        AND (parent_cat.id IS NULL OR LOWER(TRIM(parent_cat.status)) = 'live')
+        AND (grandparent_cat.id IS NULL OR LOWER(TRIM(grandparent_cat.status)) = 'live')
     `;
     const params = [...orgP.params];
 
@@ -229,6 +242,9 @@ const catalogQueries = {
         OR LOWER(p.url_slug) = LOWER(?)
         OR p.id = (SELECT v2.pdt_id FROM tb_pdt_variants v2 WHERE LOWER(v2.url_slug) = LOWER(?) AND LOWER(TRIM(v2.status)) IN ('live', 'active', '1') LIMIT 1)
       ) AND p.status = 'live' AND ${orgP.clause}
+        AND (c.id IS NULL OR LOWER(TRIM(c.status)) = 'live')
+        AND (parent_cat.id IS NULL OR LOWER(TRIM(parent_cat.status)) = 'live')
+        AND (grandparent_cat.id IS NULL OR LOWER(TRIM(grandparent_cat.status)) = 'live')
       LIMIT 1`,
       [String(codeOrId), numId, String(codeOrId).trim(), String(codeOrId).trim(), ...orgP.params]
     );
@@ -304,7 +320,7 @@ const catalogQueries = {
     try {
       const org = orgClause('org_code', orgCode);
       const [rows] = await pool.query(
-        `SELECT id, LOWER(TRIM(name)) AS color_key, name, hex_code, image_url FROM tb_pdt_commons_colors WHERE (status IS NULL OR LOWER(status) != 'deleted') AND ${org.clause}`,
+        `SELECT id, LOWER(TRIM(name)) AS color_key, name, hex_code, image_url FROM tb_pdt_commons_colors WHERE (status IS NULL OR LOWER(TRIM(status)) NOT IN ('deleted', 'inactive', 'archived')) AND ${org.clause}`,
         org.params
       );
       const map = { byId: {} };
@@ -647,10 +663,16 @@ const catalogQueries = {
    * Get product codes/names that are not live (inactive/deleted/archived/draft)
    */
   async getInactiveProductMarkers(orgCode = config.orgCode) {
-    const org = orgClause('org_code', orgCode);
+    const org = orgClause('p.org_code', orgCode);
     const [rows] = await pool.query(
-      `SELECT pdt_code, product, status
-       FROM tb_pdt_products
+      `SELECT p.pdt_code, p.product, p.status,
+              c.id AS c_id, c.status AS c_status,
+              pc.id AS pc_id, pc.status AS pc_status,
+              gpc.id AS gpc_id, gpc.status AS gpc_status
+       FROM tb_pdt_products p
+       LEFT JOIN tb_pdt_categories c ON p.parent_id = c.id
+       LEFT JOIN tb_pdt_categories pc ON c.parent_id = pc.id
+       LEFT JOIN tb_pdt_categories gpc ON pc.parent_id = gpc.id
        WHERE ${org.clause}`,
       org.params
     );
@@ -658,9 +680,13 @@ const catalogQueries = {
     const inactiveCodes = new Set();
     for (const r of rows || []) {
       const st = String(r.status || '').trim().toLowerCase();
+      const catsLive =
+        (!r.c_id || String(r.c_status || '').trim().toLowerCase() === 'live') &&
+        (!r.pc_id || String(r.pc_status || '').trim().toLowerCase() === 'live') &&
+        (!r.gpc_id || String(r.gpc_status || '').trim().toLowerCase() === 'live');
       const code = String(r.pdt_code || '').trim().toLowerCase();
       const name = String(r.product || '').trim().toLowerCase();
-      if (st === 'live') {
+      if (st === 'live' && catsLive) {
         if (code) liveCodes.add(code);
         if (name) liveCodes.add(name);
       } else {

@@ -33,17 +33,23 @@ class UiLayoutService {
 
       if (r.component_key === 'featured-videos' && parsed && typeof parsed === 'object') {
         try {
-          const ids = [
-            ...(parsed.mainVideoId ? [Number(parsed.mainVideoId)] : []),
-            ...(Array.isArray(parsed.subVideoIds) ? parsed.subVideoIds.map(Number) : []),
-          ].filter(Boolean);
+          const mainVidId = parsed.mainVideoId ? Number(parsed.mainVideoId) : (parsed.mainVideo?.id ? Number(parsed.mainVideo.id) : null);
+          const subVidIds = Array.isArray(parsed.subVideoIds) && parsed.subVideoIds.length > 0
+            ? parsed.subVideoIds.map(Number).filter(Boolean)
+            : (Array.isArray(parsed.subVideos) ? parsed.subVideos.map((v) => Number(v?.id)).filter(Boolean) : []);
+          const ids = Array.from(new Set([
+            ...(mainVidId ? [mainVidId] : []),
+            ...subVidIds,
+          ].filter(Boolean)));
 
           if (ids.length > 0) {
             const placeholders = ids.map(() => '?').join(',');
             const [vidRows] = await pool.query(
               `SELECT id, title, subtitle, category, sub_category, year, duration, description, thumbnail_img, video_url, view, status
                FROM tb_web_videos
-               WHERE id IN (${placeholders}) AND status != 'deleted'`,
+               WHERE id IN (${placeholders})
+                 AND LOWER(TRIM(COALESCE(status, ''))) = 'live'
+                 AND (view IS NULL OR LOWER(TRIM(view)) != 'hide')`,
               ids
             );
             const map = new Map(vidRows.map((v) => {
@@ -65,19 +71,23 @@ class UiLayoutService {
               }];
             }));
 
-            if (parsed.mainVideoId && map.has(Number(parsed.mainVideoId))) {
-              const mv = map.get(Number(parsed.mainVideoId));
+            if (mainVidId && map.has(mainVidId)) {
+              const mv = map.get(mainVidId);
+              parsed.mainVideoId = mainVidId;
               parsed.mainVideo = {
                 ...mv,
                 tag: parsed.mainVideo?.tag || mv.tag,
                 subtitle: parsed.mainVideo?.subtitle || mv.subtitle,
               };
+            } else {
+              parsed.mainVideoId = null;
+              parsed.mainVideo = null;
             }
-            if (Array.isArray(parsed.subVideoIds) && parsed.subVideoIds.length > 0) {
-              parsed.subVideos = parsed.subVideoIds
-                .map((sid) => map.get(Number(sid)) || (Array.isArray(parsed.subVideos) ? parsed.subVideos.find((x) => Number(x.id) === Number(sid)) : null))
-                .filter(Boolean);
-            }
+            const nextSubVideos = subVidIds
+              .map((sid) => map.get(Number(sid)) || null)
+              .filter(Boolean);
+            parsed.subVideos = nextSubVideos;
+            parsed.subVideoIds = nextSubVideos.map((v) => Number(v.id)).filter(Boolean);
           }
         } catch (e) {
           logger.warn('Could not hydrate featured-videos:', e.message);
@@ -111,8 +121,15 @@ class UiLayoutService {
                         info.\`desc\` as description, info.pdt_imgs,
                         (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
                  FROM tb_pdt_products p
+                 LEFT JOIN tb_pdt_categories cat ON p.parent_id = cat.id
+                 LEFT JOIN tb_pdt_categories pcat ON cat.parent_id = pcat.id
+                 LEFT JOIN tb_pdt_categories gpcat ON pcat.parent_id = gpcat.id
                  LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
-                 WHERE p.id IN (${placeholders}) AND LOWER(TRIM(p.status)) = 'live'`,
+                 WHERE p.id IN (${placeholders})
+                   AND LOWER(TRIM(p.status)) = 'live'
+                   AND (cat.id IS NULL OR LOWER(TRIM(cat.status)) = 'live')
+                   AND (pcat.id IS NULL OR LOWER(TRIM(pcat.status)) = 'live')
+                   AND (gpcat.id IS NULL OR LOWER(TRIM(gpcat.status)) = 'live')`,
                 selectedProdIds
               ),
               catalogQueries.getVariantsByProductIds(selectedProdIds),
@@ -211,10 +228,15 @@ class UiLayoutService {
 
       if (r.component_key === 'blogs-page-hero' && parsed && typeof parsed === 'object') {
         try {
-          if (parsed.featuredBlogId) {
-            const detailRes = await catalogService.getBlogDetail(parsed.featuredBlogId, cleanOrg);
+          const featBlogKey = parsed.featuredBlogId || parsed.featuredBlog?.id || null;
+          if (featBlogKey) {
+            const detailRes = await catalogService.getBlogDetail(featBlogKey, cleanOrg);
             if (detailRes?.blog) {
               parsed.featuredBlog = detailRes.blog;
+              parsed.featuredBlogId = detailRes.blog.id;
+            } else {
+              parsed.featuredBlog = null;
+              parsed.featuredBlogId = null;
             }
           }
           const trendingIds = Array.isArray(parsed.trendingBlogIds)
@@ -228,9 +250,8 @@ class UiLayoutService {
                 hydratedTrending.push(tRes.blog);
               }
             }
-            if (hydratedTrending.length > 0) {
-              parsed.trendingItems = hydratedTrending;
-            }
+            parsed.trendingItems = hydratedTrending;
+            parsed.trendingBlogIds = hydratedTrending.map((b) => Number(b.id)).filter(Boolean);
           }
         } catch (e) {
           logger.warn('Could not hydrate blogs-page-hero:', e.message);
@@ -270,16 +291,23 @@ class UiLayoutService {
         });
 
         try {
-          if (parsed.featuredBlogId) {
-            const featRes = await catalogService.getBlogDetail(Number(parsed.featuredBlogId), cleanOrg);
+          const featBlogKey = parsed.featuredBlogId || parsed.featuredBlog?.id || null;
+          if (featBlogKey) {
+            const featRes = await catalogService.getBlogDetail(Number(featBlogKey), cleanOrg);
             if (featRes?.blog) {
               parsed.featuredBlog = formatHydratedBlog(featRes.blog);
+              parsed.featuredBlogId = featRes.blog.id;
+            } else {
+              parsed.featuredBlog = null;
+              parsed.featuredBlogId = null;
             }
           }
 
           const selectedIds = Array.isArray(parsed.selectedBlogIds)
             ? parsed.selectedBlogIds.map(Number).filter(Boolean)
-            : (Array.isArray(parsed.blogIds) ? parsed.blogIds.map(Number).filter(Boolean) : []);
+            : (Array.isArray(parsed.blogIds)
+              ? parsed.blogIds.map(Number).filter(Boolean)
+              : (Array.isArray(parsed.items) ? parsed.items.map((it) => Number(it?.id)).filter(Boolean) : []));
           if (selectedIds.length > 0) {
             const hydrated = [];
             for (const bid of selectedIds) {
@@ -288,9 +316,10 @@ class UiLayoutService {
                 hydrated.push(formatHydratedBlog(detailRes.blog));
               }
             }
-            if (hydrated.length > 0) {
-              parsed.items = hydrated;
-            }
+            parsed.items = hydrated;
+            const liveIds = hydrated.map((b) => Number(b.id)).filter(Boolean);
+            if (Array.isArray(parsed.selectedBlogIds)) parsed.selectedBlogIds = liveIds;
+            if (Array.isArray(parsed.blogIds)) parsed.blogIds = liveIds;
           }
         } catch (e) {
           logger.warn(`Could not hydrate ${r.component_key}:`, e.message);
