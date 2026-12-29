@@ -59,7 +59,7 @@ module.exports = {
                      fv.sort_order ASC, fv.id ASC
             LIMIT 1) AS fallback_variant_imgs
     FROM tb_web_cart c
-    LEFT JOIN tb_pdt_products p ON c.pdt_id = p.id
+    INNER JOIN tb_pdt_products p ON c.pdt_id = p.id AND LOWER(TRIM(p.status)) = 'live'
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
     LEFT JOIN tb_pdt_variants v ON c.variant_id = v.id
     WHERE c.customer_id = ?
@@ -116,7 +116,7 @@ module.exports = {
                      fv.sort_order ASC, fv.id ASC
             LIMIT 1) AS fallback_variant_imgs
     FROM tb_web_wishlist w
-    LEFT JOIN tb_pdt_products p ON w.pdt_id = p.id
+    INNER JOIN tb_pdt_products p ON w.pdt_id = p.id AND LOWER(TRIM(p.status)) = 'live'
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
     LEFT JOIN tb_pdt_variants v ON w.variant_id = v.id
     WHERE w.customer_id = ?
@@ -149,7 +149,7 @@ module.exports = {
            p.default_colour_id,
            pi.price AS product_price, pi.pdt_imgs
     FROM tb_web_recently_viewed r
-    LEFT JOIN tb_pdt_products p ON r.pdt_id = p.id
+    INNER JOIN tb_pdt_products p ON r.pdt_id = p.id AND LOWER(TRIM(p.status)) = 'live'
     LEFT JOIN tb_pdt_product_info pi ON p.id = pi.pdt_id
     WHERE r.customer_id = ?
     ORDER BY r.viewed_at DESC

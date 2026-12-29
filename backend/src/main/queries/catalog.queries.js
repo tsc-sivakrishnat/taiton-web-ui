@@ -270,10 +270,11 @@ const catalogQueries = {
    */
   async getProductVariants(pdtId) {
     const [rows] = await pool.query(
-      `SELECT id, pdt_id, var_code AS code, name, colour, price, sku, primary_img AS image, imgs, status, sort_order
-       FROM tb_pdt_variants
-       WHERE pdt_id = ? AND (status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('live', 'active', '1'))
-       ORDER BY sort_order ASC, id ASC`,
+      `SELECT v.id, v.pdt_id, v.var_code AS code, v.name, v.colour, v.price, v.sku, v.primary_img AS image, v.imgs, v.status, v.sort_order
+       FROM tb_pdt_variants v
+       INNER JOIN tb_pdt_products p ON p.id = v.pdt_id AND LOWER(TRIM(p.status)) = 'live'
+       WHERE v.pdt_id = ? AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1'))
+       ORDER BY v.sort_order ASC, v.id ASC`,
       [Number(pdtId)]
     );
     return rows;
@@ -286,10 +287,11 @@ const catalogQueries = {
     const ids = [...new Set(pdtIds.map((id) => Number(id)).filter((id) => !isNaN(id) && id > 0))];
     if (ids.length === 0) return [];
     const [rows] = await pool.query(
-      `SELECT id, pdt_id, var_code AS code, name, colour, price, sku, primary_img AS image, imgs, status, sort_order
-       FROM tb_pdt_variants
-       WHERE pdt_id IN (?) AND (status IS NULL OR TRIM(status) = '' OR LOWER(TRIM(status)) IN ('live', 'active', '1'))
-       ORDER BY sort_order ASC, id ASC`,
+      `SELECT v.id, v.pdt_id, v.var_code AS code, v.name, v.colour, v.price, v.sku, v.primary_img AS image, v.imgs, v.status, v.sort_order
+       FROM tb_pdt_variants v
+       INNER JOIN tb_pdt_products p ON p.id = v.pdt_id AND LOWER(TRIM(p.status)) = 'live'
+       WHERE v.pdt_id IN (?) AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1'))
+       ORDER BY v.sort_order ASC, v.id ASC`,
       [ids]
     );
     return rows;
@@ -410,10 +412,9 @@ const catalogQueries = {
          pi.default_colour AS info_default_colour,
          pi.colours AS info_colours
        FROM tb_web_space_hotspots h
-       LEFT JOIN tb_pdt_products p ON p.id = COALESCE(
-         (SELECT p1.id FROM tb_pdt_products p1 WHERE h.product_id IS NOT NULL AND h.product_id > 0 AND p1.id = h.product_id AND p1.status = 'live' LIMIT 1),
-         (SELECT p2.id FROM tb_pdt_products p2 WHERE h.product_code IS NOT NULL AND h.product_code != '' AND p2.pdt_code COLLATE utf8mb4_general_ci = h.product_code COLLATE utf8mb4_general_ci AND p2.status = 'live' ORDER BY p2.id DESC LIMIT 1),
-         NULLIF(h.product_id, 0)
+       INNER JOIN tb_pdt_products p ON p.id = COALESCE(
+         (SELECT p1.id FROM tb_pdt_products p1 WHERE h.product_id IS NOT NULL AND h.product_id > 0 AND p1.id = h.product_id AND LOWER(TRIM(p1.status)) = 'live' LIMIT 1),
+         (SELECT p2.id FROM tb_pdt_products p2 WHERE h.product_code IS NOT NULL AND h.product_code != '' AND p2.pdt_code COLLATE utf8mb4_general_ci = h.product_code COLLATE utf8mb4_general_ci AND LOWER(TRIM(p2.status)) = 'live' ORDER BY p2.id DESC LIMIT 1)
        )
        LEFT JOIN tb_pdt_product_info pi ON pi.id = (SELECT MAX(pi2.id) FROM tb_pdt_product_info pi2 WHERE pi2.pdt_id = p.id)
        WHERE h.space_id = ?
@@ -640,6 +641,35 @@ const catalogQueries = {
         return computedSlug === needle;
       }) || null
     );
+  },
+
+  /**
+   * Get product codes/names that are not live (inactive/deleted/archived/draft)
+   */
+  async getInactiveProductMarkers(orgCode = config.orgCode) {
+    const org = orgClause('org_code', orgCode);
+    const [rows] = await pool.query(
+      `SELECT pdt_code, product, status
+       FROM tb_pdt_products
+       WHERE ${org.clause}`,
+      org.params
+    );
+    const liveCodes = new Set();
+    const inactiveCodes = new Set();
+    for (const r of rows || []) {
+      const st = String(r.status || '').trim().toLowerCase();
+      const code = String(r.pdt_code || '').trim().toLowerCase();
+      const name = String(r.product || '').trim().toLowerCase();
+      if (st === 'live') {
+        if (code) liveCodes.add(code);
+        if (name) liveCodes.add(name);
+      } else {
+        if (code) inactiveCodes.add(code);
+        if (name) inactiveCodes.add(name);
+      }
+    }
+    for (const c of liveCodes) inactiveCodes.delete(c);
+    return inactiveCodes;
   },
 
   /**

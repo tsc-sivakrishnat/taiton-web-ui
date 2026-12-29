@@ -186,10 +186,24 @@ class CustomerService {
     });
   }
 
+  async _isLiveProduct(pdtId) {
+    const id = parseInt(pdtId, 10);
+    if (!id) return false;
+    const [rows] = await pool.query(
+      `SELECT id FROM tb_pdt_products WHERE id = ? AND LOWER(TRIM(status)) = 'live' LIMIT 1`,
+      [id]
+    );
+    return rows.length > 0;
+  }
+
   async addToCart(customerId, { pdt_id, variant_id, qty = 1 }) {
     const quantity = Math.max(1, parseInt(qty, 10) || 1);
     const varId = variant_id ? parseInt(variant_id, 10) : null;
     const pdtId = parseInt(pdt_id, 10);
+
+    if (!(await this._isLiveProduct(pdtId))) {
+      return this.getCart(customerId);
+    }
 
     const [existing] = await pool.query(queries.findCartItem, [
       customerId,
@@ -276,6 +290,10 @@ class CustomerService {
   async addToWishlist(customerId, { pdt_id, variant_id }) {
     const varId = variant_id ? parseInt(variant_id, 10) : null;
     const pdtId = parseInt(pdt_id, 10);
+
+    if (!(await this._isLiveProduct(pdtId))) {
+      return this.getWishlist(customerId);
+    }
 
     const [existing] = await pool.query(queries.findWishlistItem, [
       customerId,
@@ -427,7 +445,7 @@ class CustomerService {
 
   async addRecentlyViewed(customerId, pdt_id) {
     const pdtId = parseInt(pdt_id, 10);
-    if (!pdtId) return this.getRecentlyViewed(customerId);
+    if (!pdtId || !(await this._isLiveProduct(pdtId))) return this.getRecentlyViewed(customerId);
 
     // Upsert recent view timestamp
     await pool.query(queries.upsertRecentlyViewed, [customerId, pdtId]);

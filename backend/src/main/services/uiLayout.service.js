@@ -93,9 +93,14 @@ class UiLayoutService {
         typeof parsed === 'object'
       ) {
         try {
-          const selectedProdIds = Array.isArray(parsed.selectedProductIds)
+          const itemFallbackIds = Array.isArray(parsed.items)
+            ? parsed.items.map((it) => Number(it?.id)).filter(Boolean)
+            : [];
+          const selectedProdIds = Array.isArray(parsed.selectedProductIds) && parsed.selectedProductIds.length > 0
             ? parsed.selectedProductIds.map(Number).filter(Boolean)
-            : (Array.isArray(parsed.productIds) ? parsed.productIds.map(Number).filter(Boolean) : []);
+            : (Array.isArray(parsed.productIds) && parsed.productIds.length > 0
+              ? parsed.productIds.map(Number).filter(Boolean)
+              : itemFallbackIds);
 
           if (selectedProdIds.length > 0) {
             const placeholders = selectedProdIds.map(() => '?').join(',');
@@ -107,7 +112,7 @@ class UiLayoutService {
                         (SELECT v.primary_img FROM tb_pdt_variants v WHERE v.pdt_id = p.id AND v.primary_img IS NOT NULL AND TRIM(v.primary_img) != '' AND (v.status IS NULL OR TRIM(v.status) = '' OR LOWER(TRIM(v.status)) IN ('live', 'active', '1')) ORDER BY v.sort_order ASC, v.id ASC LIMIT 1) as variant_img
                  FROM tb_pdt_products p
                  LEFT JOIN tb_pdt_product_info info ON p.id = info.pdt_id
-                 WHERE p.id IN (${placeholders}) AND LOWER(p.status) IN ('live', 'active', 'ready_to_live', 'approved')`,
+                 WHERE p.id IN (${placeholders}) AND LOWER(TRIM(p.status)) = 'live'`,
                 selectedProdIds
               ),
               catalogQueries.getVariantsByProductIds(selectedProdIds),
@@ -187,12 +192,16 @@ class UiLayoutService {
                     linkUrl: found.pdt_code ? `/product-detail?code=${encodeURIComponent(found.pdt_code)}` : (found.url_slug ? `/product/${encodeURIComponent(found.url_slug)}` : '/products'),
                   };
                 }
-                return Array.isArray(parsed.items) ? parsed.items.find((it) => Number(it.id) === pid) : null;
+                return null;
               })
               .filter(Boolean);
 
-            if (hydratedProducts.length > 0) {
-              parsed.items = hydratedProducts;
+            parsed.items = hydratedProducts;
+            if (Array.isArray(parsed.selectedProductIds)) {
+              parsed.selectedProductIds = hydratedProducts.map((it) => Number(it.id)).filter(Boolean);
+            }
+            if (Array.isArray(parsed.productIds)) {
+              parsed.productIds = hydratedProducts.map((it) => Number(it.id)).filter(Boolean);
             }
           }
         } catch (e) {

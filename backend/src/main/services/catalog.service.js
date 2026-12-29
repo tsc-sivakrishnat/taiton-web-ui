@@ -1231,10 +1231,26 @@ class CatalogService {
     };
   }
 
+  _filterInactiveProductsUsed(blog, inactiveMarkers) {
+    if (!blog || !inactiveMarkers || inactiveMarkers.size === 0 || !Array.isArray(blog.productsUsed) || blog.productsUsed.length === 0) {
+      return blog;
+    }
+    const filtered = blog.productsUsed.filter((entry) => {
+      const raw = String(entry || '').trim();
+      if (!raw) return false;
+      const cleanCode = raw.replace(/\(.*\)/, '').trim().toLowerCase();
+      return !inactiveMarkers.has(raw.toLowerCase()) && !inactiveMarkers.has(cleanCode);
+    });
+    return { ...blog, productsUsed: filtered };
+  }
+
   async getBlogs(orgCode = config.orgCode, filters = {}) {
     try {
-      const rows = await catalogQueries.getBlogs(orgCode, filters);
-      const blogs = (rows || []).map((b) => this._formatBlogRow(b));
+      const [rows, inactiveMarkers] = await Promise.all([
+        catalogQueries.getBlogs(orgCode, filters),
+        catalogQueries.getInactiveProductMarkers(orgCode).catch(() => new Set()),
+      ]);
+      const blogs = (rows || []).map((b) => this._filterInactiveProductsUsed(this._formatBlogRow(b), inactiveMarkers));
       return { success: true, count: blogs.length, blogs };
     } catch (e) {
       logger.error('CatalogService.getBlogs error:', e.message);
@@ -1244,11 +1260,14 @@ class CatalogService {
 
   async getBlogDetail(idOrSlug, orgCode = config.orgCode) {
     try {
-      const row = await catalogQueries.getBlogByIdOrSlug(idOrSlug, orgCode);
+      const [row, inactiveMarkers] = await Promise.all([
+        catalogQueries.getBlogByIdOrSlug(idOrSlug, orgCode),
+        catalogQueries.getInactiveProductMarkers(orgCode).catch(() => new Set()),
+      ]);
       if (!row) {
         return { success: false, message: 'Blog not found', blog: null };
       }
-      return { success: true, blog: this._formatBlogRow(row) };
+      return { success: true, blog: this._filterInactiveProductsUsed(this._formatBlogRow(row), inactiveMarkers) };
     } catch (e) {
       logger.error('CatalogService.getBlogDetail error:', e.message);
       return { success: false, message: e.message, blog: null };
