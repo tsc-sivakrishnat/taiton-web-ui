@@ -1258,6 +1258,194 @@ class CatalogService {
     }
   }
 
+  async _enrichBlogProductsAndFinishes(blog, orgCode = config.orgCode) {
+    if (!blog) return blog;
+    const rawProds = Array.isArray(blog.productsUsed) ? blog.productsUsed : [];
+    const rawFinishes = Array.isArray(blog.finishesUsed) ? blog.finishesUsed : [];
+    if (rawProds.length === 0 && rawFinishes.length === 0) {
+      return { ...blog, productsUsedDetails: [], finishesUsedDetails: [] };
+    }
+
+    const [productsRes, colorMap] = await Promise.all([
+      rawProds.length > 0
+        ? this.getProducts({ limit: 1000, offset: 0, orgCode }).catch(() => ({ products: [] }))
+        : Promise.resolve({ products: [] }),
+      rawFinishes.length > 0
+        ? catalogQueries.getCommonsColorMap(orgCode).catch(() => ({ byId: {} }))
+        : Promise.resolve({ byId: {} }),
+    ]);
+
+    const liveProducts = Array.isArray(productsRes?.products) ? productsRes.products : [];
+    const byCode = new Map();
+    const byName = new Map();
+    const byId = new Map();
+    const byVariantCode = new Map();
+
+    for (const prod of liveProducts) {
+      const codeKey = String(prod.code || '').trim().toLowerCase();
+      const nameKey = String(prod.fullname || prod.name || '').trim().toLowerCase();
+      const slugKey = String(prod.urlSlug || '').trim().toLowerCase();
+      if (codeKey && !byCode.has(codeKey)) byCode.set(codeKey, prod);
+      if (nameKey && !byName.has(nameKey)) byName.set(nameKey, prod);
+      if (slugKey && !byName.has(slugKey)) byName.set(slugKey, prod);
+      if (prod.id !== undefined && prod.id !== null) {
+        byId.set(String(prod.id), prod);
+        byId.set(`prd-${prod.id}`, prod);
+      }
+      if (Array.isArray(prod.variants)) {
+        for (const v of prod.variants) {
+          for (const vk of [v?.code, v?.sku]) {
+            const cleanVk = String(vk || '').trim().toLowerCase();
+            if (cleanVk && !byVariantCode.has(cleanVk)) {
+              byVariantCode.set(cleanVk, { product: prod, variant: v });
+            }
+          }
+        }
+      }
+    }
+
+    const productsUsedDetails = rawProds
+      .map((entry) => {
+        const raw = String(entry || '').trim();
+        if (!raw) return null;
+        const lower = raw.toLowerCase();
+        const stripped = raw.replace(/\([^)]*\)/g, '').trim().toLowerCase();
+        const parenMatch = raw.match(/\(([^)]+)\)/);
+        const parenVal = parenMatch ? String(parenMatch[1] || '').trim().toLowerCase() : '';
+
+        let matchedProd =
+          byCode.get(lower) ||
+          byCode.get(stripped) ||
+          (parenVal ? byCode.get(parenVal) : null) ||
+          byId.get(lower) ||
+          byName.get(lower) ||
+          byName.get(stripped) ||
+          null;
+
+        let matchedVariant = null;
+        if (!matchedProd) {
+          const varHit =
+            byVariantCode.get(lower) ||
+            byVariantCode.get(stripped) ||
+            (parenVal ? byVariantCode.get(parenVal) : null);
+          if (varHit) {
+            matchedProd = varHit.product;
+            matchedVariant = varHit.variant;
+          }
+        }
+
+        if (!matchedProd) {
+          return {
+            entry: raw,
+            matched: false,
+            id: null,
+            code: raw,
+            name: '',
+            image: '',
+            defaultImage: '',
+            commonImages: [],
+            defaultColour: '',
+            colours: [],
+            colorSwatches: [],
+            variants: [],
+            url: `/product-list?search=${encodeURIComponent(stripped || raw)}`,
+          };
+        }
+
+        const matchedVarImg =
+          matchedVariant?.image ||
+          (Array.isArray(matchedVariant?.imgs) && matchedVariant.imgs[0]) ||
+          '';
+
+        return {
+          entry: raw,
+          matched: true,
+          id: matchedProd.id,
+          code: matchedProd.code,
+          name: matchedProd.fullname || matchedProd.name || '',
+          image: matchedVarImg || matchedProd.image || '',
+          defaultImage: matchedProd.defaultImage || '',
+          commonImages: Array.isArray(matchedProd.commonImages) ? matchedProd.commonImages : [],
+          defaultColour: matchedVariant
+            ? matchedVariant.colour || matchedVariant.color || matchedProd.defaultColour || ''
+            : matchedProd.defaultColour || '',
+          colours: Array.isArray(matchedProd.colours) ? matchedProd.colours : [],
+          colorSwatches: Array.isArray(matchedProd.colorSwatches) ? matchedProd.colorSwatches : [],
+          variants: Array.isArray(matchedProd.variants) ? matchedProd.variants : [],
+          url: matchedProd.url || `/product-detail?code=${encodeURIComponent(matchedProd.code)}`,
+        };
+      })
+      .filter(Boolean);
+
+    const swatchFallbackMap = new Map();
+    for (const item of productsUsedDetails) {
+      for (const sw of item.colorSwatches || []) {
+        const k = String(sw?.name || '').trim().toLowerCase();
+        if (k && !swatchFallbackMap.has(k)) {
+          swatchFallbackMap.set(k, {
+            name: sw.name || '',
+            hexCode: sw.hexCode || '',
+            colorImage: sw.imageUrl || sw.colorImage || '',
+          });
+        }
+      }
+      for (const v of item.variants || []) {
+        const k = String(v?.colour || v?.color || '').trim().toLowerCase();
+        if (k && !swatchFallbackMap.has(k) && (v.hexCode || v.colorImage)) {
+          swatchFallbackMap.set(k, {
+            name: v.colour || v.color || '',
+            hexCode: v.hexCode || '',
+            colorImage: v.colorImage || '',
+          });
+        }
+      }
+    }
+
+    const resolveFinishMeta = (label) => {
+      const clean = String(label || '').trim();
+      const lower = clean.toLowerCase();
+      const stripped = clean.replace(/\([^)]*\)/g, '').trim().toLowerCase();
+      const parenMatch = clean.match(/\(([^)]+)\)/);
+      const parenToken = parenMatch ? String(parenMatch[1] || '').trim().toLowerCase() : '';
+
+      const lookupCandidate = (key) => {
+        if (!key) return null;
+        return colorMap[key] || swatchFallbackMap.get(key) || null;
+      };
+
+      const directHit = lookupCandidate(lower) || lookupCandidate(stripped) || lookupCandidate(parenToken);
+      if (directHit) return directHit;
+
+      for (const [k, meta] of Object.entries(colorMap)) {
+        if (k === 'byId' || !meta || typeof meta !== 'object') continue;
+        if (stripped && (k === stripped || k.startsWith(`${stripped} `) || stripped.startsWith(`${k} `))) {
+          return meta;
+        }
+      }
+      return null;
+    };
+
+    const finishesUsedDetails = rawFinishes
+      .map((fin) => {
+        const label = String(fin || '').trim();
+        if (!label) return null;
+        const meta = resolveFinishMeta(label);
+        return {
+          name: label,
+          matchedName: meta?.name || label,
+          hexCode: meta?.hexCode || '',
+          imageUrl: meta?.colorImage || meta?.imageUrl || '',
+        };
+      })
+      .filter(Boolean);
+
+    return {
+      ...blog,
+      productsUsedDetails,
+      finishesUsedDetails,
+    };
+  }
+
   async getBlogDetail(idOrSlug, orgCode = config.orgCode) {
     try {
       const [row, inactiveMarkers] = await Promise.all([
@@ -1267,7 +1455,9 @@ class CatalogService {
       if (!row) {
         return { success: false, message: 'Blog not found', blog: null };
       }
-      return { success: true, blog: this._filterInactiveProductsUsed(this._formatBlogRow(row), inactiveMarkers) };
+      const filtered = this._filterInactiveProductsUsed(this._formatBlogRow(row), inactiveMarkers);
+      const enriched = await this._enrichBlogProductsAndFinishes(filtered, orgCode);
+      return { success: true, blog: enriched };
     } catch (e) {
       logger.error('CatalogService.getBlogDetail error:', e.message);
       return { success: false, message: e.message, blog: null };
